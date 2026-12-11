@@ -37,7 +37,7 @@ wear-app/build.sh && wear-app/install.sh                               # APK bui
 ## CI and releases
 
 - `.github/workflows/ci.yml`: on push to `main` and on pull requests, daemon tests (Python 3.11 and 3.13) and a debug APK build.
-- `.github/workflows/release.yml`: pushing a `v*` tag tests, builds the APK (`versionName` from the tag, `versionCode` from the run number) and publishes a GitHub release with the APK. The release APK carries no token or hosts: the user configures it over adb (`ConfigReceiver`). It is signed with a throwaway CI debug key, so it cannot update a locally built APK.
+- `.github/workflows/release.yml`: pushing a `v*` tag tests, builds the APK (`versionName` from the tag, `versionCode` from the run number) and publishes a GitHub release with the APK, authenticated with the `RELEASE_TOKEN` repository secret. The release APK carries no token or hosts: the user configures it over adb (`ConfigReceiver`). It is signed with a throwaway CI debug key, so it cannot update a locally built APK.
 - `.github/dependabot.yml`: weekly, grouped by block. Gradle: `androidx`, `kotlin`, `android-build`, `networking`. pip: one `python` group. Actions: one `actions` group.
 - Gradle versions live in `wear-app/build.gradle` (plugins), `wear-app/app/build.gradle.kts` (libraries) and `wear-app/gradle/wrapper/gradle-wrapper.properties`.
 
