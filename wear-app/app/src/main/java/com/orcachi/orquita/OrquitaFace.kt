@@ -37,6 +37,12 @@ private val Cyan = Color(0xFF7FD8E8)
 private val Amber = Color(0xFFF5C26B)
 private val Red = Color(0xFFE8606A)
 private val Violet = Color(0xFFB9A6F5)
+private val Indigo = Color(0xFF7C8AD8)
+private val Mint = Color(0xFF6EE7A8)
+private val MintFill = Color(0xFF18291F)
+private val Pink = Color(0xFFF472B6)
+private val Coral = Color(0xFFFF6B57)
+private val Gold = Color(0xFFFFD166)
 private val White = Color(0xFFFFFFFF)
 private val FaceFill = Color(0xFF0B0B0C)
 private val Ring = Color(0xFF3A3A3E)
@@ -169,7 +175,7 @@ private class Pen(
             val x = 56f * cos(angle)
             val y = 56f * sin(angle)
             val color = when (dot.state) {
-                "working" -> Cyan
+                "working" -> Mint
                 "waiting", "blocked" -> Amber
                 else -> White.copy(alpha = 0.45f)
             }
@@ -189,7 +195,8 @@ private class Pen(
         val project = focus.project ?: return
         val accent = when (mood) {
             Mood.WAITING -> Amber
-            Mood.WORKING, Mood.CELEBRATING -> Cyan
+            Mood.WORKING -> Mint
+            Mood.CELEBRATING -> Pink
             else -> White.copy(alpha = 0.75f)
         }
         val first = measurer.measure(
@@ -229,7 +236,17 @@ private class Pen(
     }
 
     fun face(mood: Mood, t: Float, level: Float, behavior: Behavior?, local: Float) {
-        val ring = if (mood == Mood.LISTENING) Red else Ring
+        // El aro toma un tinte suave del estado, para distinguirlo de un vistazo aun sin mirar la cara.
+        val ring = when (mood) {
+            Mood.LISTENING -> Red
+            Mood.SLEEPING -> Indigo.copy(alpha = 0.5f)
+            Mood.WORKING -> Mint.copy(alpha = 0.5f)
+            Mood.WAITING -> Amber.copy(alpha = 0.55f)
+            Mood.THINKING -> Violet.copy(alpha = 0.55f)
+            Mood.CELEBRATING -> Pink.copy(alpha = 0.6f)
+            Mood.ERROR -> Coral.copy(alpha = 0.65f)
+            Mood.IDLE -> Ring
+        }
         d.drawCircle(FaceFill, 56f * u, o(0f, 0f))
         d.drawCircle(ring, 56f * u, o(0f, 0f), style = Stroke(3f * u))
         when (mood) {
@@ -245,12 +262,12 @@ private class Pen(
     }
 
     private fun sleeping(t: Float) {
-        curve(Cyan, -22f, -2f, -14f, 5f, -6f, -2f, 3f)
-        curve(Cyan, 6f, -2f, 14f, 5f, 22f, -2f, 3f)
-        line(Cyan, -6f, 20f, 6f, 20f, 2f)
+        curve(Indigo, -22f, -2f, -14f, 5f, -6f, -2f, 3f)
+        curve(Indigo, 6f, -2f, 14f, 5f, 22f, -2f, 3f)
+        line(Indigo, -6f, 20f, 6f, 20f, 2f)
         for (k in 0..1) {
             val phase = ((t * 0.45f) + k * 0.5f) % 1f
-            text("z", Cyan, 22f + phase * 10f, -16f - phase * 18f, 14f - 2f * k, bold = k == 0, alpha = 1f - phase)
+            text("z", Indigo, 22f + phase * 10f, -16f - phase * 18f, 14f - 2f * k, bold = k == 0, alpha = 1f - phase)
         }
     }
 
@@ -301,9 +318,9 @@ private class Pen(
         eyes(gx = 0f, gy = -2f, scale = 1f + 0.15f * on)
         curve(Cyan, -8f, 21f, 2f, 25f, 9f, 18f, 2.2f)
         val dy = (1f - on) * -36f
-        val frame = White
+        val frame = Gold
         for (side in intArrayOf(-1, 1)) {
-            circle(Cyan, side * 14f, -4f + dy, 11.5f, alpha = 0.07f)
+            circle(Gold, side * 14f, -4f + dy, 11.5f, alpha = 0.07f)
             ring(frame, side * 14f, -4f + dy, 11.5f, 1.8f, alpha = 0.95f)
             line(frame, side * 25.5f, -6f + dy, side * 34f, -11f + dy, 1.6f, alpha = 0.95f)
         }
@@ -324,19 +341,19 @@ private class Pen(
         val sweep = (local * 0.9f) % 1f
         eyes(gx = -4f + 8f * sweep, gy = 3f, openness = 0.82f)
         val b = Pen(d, cx, cy + (1f - on) * 6f * u, u, measurer)
-        val page = Color(0xFF223238)
-        b.poly(listOf(-26f to 16f, -1f to 19f, -1f to 34f, -26f to 31f), page, Cyan, alpha = on)
-        b.poly(listOf(1f to 19f, 26f to 16f, 26f to 31f, 1f to 34f), page, Cyan, alpha = on)
+        val page = Color(0xFF3A2D1C)
+        b.poly(listOf(-26f to 16f, -1f to 19f, -1f to 34f, -26f to 31f), page, Gold, alpha = on)
+        b.poly(listOf(1f to 19f, 26f to 16f, 26f to 31f, 1f to 34f), page, Gold, alpha = on)
         for (k in 0..2) {
             val y = 21f + k * 4f
-            b.line(Cyan, -22f, y - 0.5f, -5f, y + 1.8f, 1.1f, alpha = 0.5f * on)
-            b.line(Cyan, 5f, y + 1.8f, 22f, y - 0.5f, 1.1f, alpha = 0.5f * on)
+            b.line(Gold, -22f, y - 0.5f, -5f, y + 1.8f, 1.1f, alpha = 0.5f * on)
+            b.line(Gold, 5f, y + 1.8f, 22f, y - 0.5f, 1.1f, alpha = 0.5f * on)
         }
         val flip = ramp(local, 3.1f, 3.7f)
         if (flip > 0f && flip < 1f) {
             val edge = 26f - 52f * ease(flip)
             val lift = sin(flip * PI.toFloat()) * 5f
-            b.poly(listOf(1f to 19f, edge to 17f - lift, edge to 32f - lift, 1f to 34f), Color(0xFF2E434A), Cyan, alpha = on)
+            b.poly(listOf(1f to 19f, edge to 17f - lift, edge to 32f - lift, 1f to 34f), Color(0xFF4A3A24), Gold, alpha = on)
         }
     }
 
@@ -344,13 +361,13 @@ private class Pen(
         val on = presence(local, 0.5f, 4.5f, 5f)
         eyes(gx = 0f, gy = 3f + sin(local * 6f) * 1.2f, openness = 0.9f)
         val ph = Pen(d, cx, cy + (1f - on) * 6f * u, u, measurer)
-        ph.roundRect(KeyFill, Cyan, -8f, 12f, 16f, 24f, 3f, alpha = on)
+        ph.roundRect(MintFill, Mint, -8f, 12f, 16f, 24f, 3f, alpha = on)
         val offset = (local * 11f) % 6f
         d.clipRect(ph.o(-6f, 14.5f).x, ph.o(-6f, 14.5f).y, ph.o(6f, 33.5f).x, ph.o(6f, 33.5f).y) {
             for (k in -1..5) {
                 val w = 4f + ((k + 3) * 7 % 5) * 1.6f
                 val y = 14f + k * 6f - offset
-                ph.roundRect(Cyan.copy(alpha = 0.55f), null, -5f, y, w, 2.6f, 1.2f, alpha = on)
+                ph.roundRect(Mint.copy(alpha = 0.55f), null, -5f, y, w, 2.6f, 1.2f, alpha = on)
             }
         }
     }
@@ -380,7 +397,7 @@ private class Pen(
             smile()
         }
         val z = ramp(local, 2.5f, 3.5f)
-        if (z > 0f) text("z", Cyan, 24f + z * 8f, -14f - z * 16f, 13f, alpha = 1f - z)
+        if (z > 0f) text("z", Indigo, 24f + z * 8f, -14f - z * 16f, 13f, alpha = 1f - z)
     }
 
     private fun beat(local: Float) {
@@ -394,23 +411,23 @@ private class Pen(
             val nx = 26f + sin(local * 5f + k * 2f) * 2f
             val ny = -14f - cycle * 16f
             val alpha = 1f - cycle
-            bob.ellipse(Cyan.copy(alpha = alpha), nx, ny, 3f, 2.3f)
-            bob.line(Cyan, nx + 2.6f, ny, nx + 2.6f, ny - 9f, 1.5f, alpha = alpha)
-            bob.curve(Cyan.copy(alpha = alpha), nx + 2.6f, ny - 9f, nx + 7f, ny - 8f, nx + 6f, ny - 4f, 1.5f)
+            bob.ellipse(Pink.copy(alpha = alpha), nx, ny, 3f, 2.3f)
+            bob.line(Pink, nx + 2.6f, ny, nx + 2.6f, ny - 9f, 1.5f, alpha = alpha)
+            bob.curve(Pink.copy(alpha = alpha), nx + 2.6f, ny - 9f, nx + 7f, ny - 8f, nx + 6f, ny - 4f, 1.5f)
         }
     }
 
     private fun working(t: Float) {
-        ellipse(Cyan, -14f, -6f, 6f, 8f)
-        ellipse(Cyan, 14f, -6f, 6f, 8f)
+        ellipse(Mint, -14f, -6f, 6f, 8f)
+        ellipse(Mint, 14f, -6f, 6f, 8f)
         circle(FaceFill, -14f, -1f, 2.5f)
         circle(FaceFill, 14f, -1f, 2.5f)
-        d.drawRoundRect(KeyFill, o(-24f, 14f), Size(48f * u, 16f * u), CornerRadius(3f * u))
-        d.drawRoundRect(Cyan, o(-24f, 14f), Size(48f * u, 16f * u), CornerRadius(3f * u), Stroke(1.5f * u))
+        d.drawRoundRect(MintFill, o(-24f, 14f), Size(48f * u, 16f * u), CornerRadius(3f * u))
+        d.drawRoundRect(Mint, o(-24f, 14f), Size(48f * u, 16f * u), CornerRadius(3f * u), Stroke(1.5f * u))
         val keys = listOf(-18f to -12f, -8f to -2f, 2f to 8f, 12f to 18f)
         val active = (t * 7f).toInt() % (keys.size + 1)
-        keys.forEachIndexed { i, (a, b) -> line(Cyan, a, 20f, b, 20f, 1.5f, alpha = if (i == active) 1f else 0.4f) }
-        line(Cyan, -14f, 25f, 14f, 25f, 1.5f, alpha = if (active == keys.size) 1f else 0.4f)
+        keys.forEachIndexed { i, (a, b) -> line(Mint, a, 20f, b, 20f, 1.5f, alpha = if (i == active) 1f else 0.4f) }
+        line(Mint, -14f, 25f, 14f, 25f, 1.5f, alpha = if (active == keys.size) 1f else 0.4f)
     }
 
     private fun waiting(t: Float) {
@@ -451,18 +468,18 @@ private class Pen(
     private fun celebrating(t: Float) {
         val jump = abs(sin(t * 5f)) * 6f
         val raised = Pen(d, cx, cy - jump * u, u, measurer)
-        raised.curve(Cyan, -20f, 0f, -14f, -9f, -8f, 0f, 3f)
-        raised.curve(Cyan, 8f, 0f, 14f, -9f, 20f, 0f, 3f)
-        raised.curve(Cyan, -12f, 14f, 0f, 28f, 12f, 14f, 3f)
+        raised.curve(Pink, -20f, 0f, -14f, -9f, -8f, 0f, 3f)
+        raised.curve(Pink, 8f, 0f, 14f, -9f, 20f, 0f, 3f)
+        raised.curve(Pink, -12f, 14f, 0f, 28f, 12f, 14f, 3f)
     }
 
     private fun error(t: Float) {
         val wobble = max(0f, sin(t * 6f)) * 0.8f
         for (side in intArrayOf(-1, 1)) {
             val x = side * 14f
-            line(Red, x - 5f, -9f + wobble, x + 5f, 1f + wobble, 3f)
-            line(Red, x - 5f, 1f + wobble, x + 5f, -9f + wobble, 3f)
+            line(Coral, x - 5f, -9f + wobble, x + 5f, 1f + wobble, 3f)
+            line(Coral, x - 5f, 1f + wobble, x + 5f, -9f + wobble, 3f)
         }
-        text("!", Red, 0f, 26f, 22f, bold = true)
+        text("!", Coral, 0f, 26f, 22f, bold = true)
     }
 }
