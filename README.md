@@ -1,64 +1,229 @@
-# Orcachi
+<div align="center">
 
-Un Galaxy Watch 5 Pro apoyado en el escritorio como micrófono, botón y cara de [Orca](https://github.com/stablyai/orca). El plan completo está en [`PLAN.md`](PLAN.md).
+<img src="estados.svg" width="680" alt="Orquita, the character on the watch: asleep, working, waiting, listening and thinking" />
 
-## Demonio (Fase 1)
+**A smartwatch on your desk as a microphone and dictation button for Orca**
 
-Corre en la notebook, dentro de la sesión de Sway. Se configura solo con variables de entorno `ORCACHI_*`.
+[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org)
+[![aiohttp](https://img.shields.io/badge/aiohttp-3-2C5BB4?logo=aiohttp&logoColor=white)](https://docs.aiohttp.org)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-1.13-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
+[![Wear OS](https://img.shields.io/badge/Wear_OS-6-4285F4?logo=wearos&logoColor=white)](https://wearos.google.com)
+[![PipeWire](https://img.shields.io/badge/PipeWire-virtual_mic-2C2C2C)](https://pipewire.org)
+[![Tailscale](https://img.shields.io/badge/Tailscale-optional-242424?logo=tailscale&logoColor=white)](https://tailscale.com)
+[![Podman](https://img.shields.io/badge/Podman-build-892CA0?logo=podman&logoColor=white)](https://podman.io)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license)
 
-```sh
+[Español](README.es.md)
+
+</div>
+
+---
+
+Orcachi turns a Galaxy Watch on your desk into a microphone and a dictation button for [Orca](https://github.com/stablyai/orca), the workspace for coding agents. You tap the watch, speak, and tap again. Orca's own dictation types what you said.
+
+The watch app streams its microphone to a daemon on your notebook. The daemon plays that audio into a virtual PipeWire microphone that Orca uses as its input, and presses Orca's dictation shortcut when you start and stop. **Orquita**, the character on the watch face, shows the state. It sleeps while Orca is closed and opens its eyes wide while you speak.
+
+Dictation works end to end on a Galaxy Watch5 Pro. The agent states of the face are in progress, see [Status](#status). The design notes and the measurements behind each decision live in [`PLAN.md`](PLAN.md), written in Spanish.
+
+## Features
+
+- **Dictation from the watch:** tap the face to start, tap again to stop. The app records while it connects and sends that audio first, so the opening words survive a slow connection.
+- **Audio over your own network:** 16 kHz PCM through a WebSocket, over Tailscale or your LAN. The audio stays on your machines.
+- **Orquita's face:** eight moods drawn with Compose `Canvas`: sleeping, idle, working, waiting, listening, thinking, celebrating and error. While you speak, the sound waves follow the real microphone level.
+- **Idle gestures:** while it waits for you, Orquita puts on glasses, reads a book, scrolls a phone, looks around, yawns or follows a beat. A tap interrupts any of them.
+- **Real state:** the daemon reports whether Orca is open, whether the session is locked and whether Orca is capturing audio. The face follows that report.
+- **Safe defaults:** the daemon checks a bearer token and the source address of each request, and binds only to the IPs of the interfaces you choose. It refuses `0.0.0.0`. It also refuses to press keys while the screen is locked, because the keys would reach the locker instead of Orca.
+- **Configuration by environment:** settings are `ORCACHI_*` variables, and [`.env.example`](.env.example) lists them.
+- **Containerized build:** Podman builds the watch app, so the host needs no Android SDK.
+- **Fallback audio path:** scrcpy over adb carries the microphone when the app is not installed.
+
+## Status
+
+| Phase | Scope                                                       | State                                                                                              |
+| ----- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 0     | Network and notebook setup (Tailscale or LAN, virtual mic)  | Done                                                                                               |
+| 1     | Daemon and audio over scrcpy                                | Done                                                                                               |
+| 2     | Watch app with its own audio                                | Done, verified with the real watch                                                                 |
+| 3     | Animated face and agent state                               | In progress: 5 of 8 moods follow real state; `working`, `waiting` and `celebrating` need agent data |
+| 4     | Navigation with gestures (bezel, swipes, motion)            | Not started                                                                                        |
+
+Known limits:
+
+- Orca needs an open window and an unlocked session. Lock detection matches process names (`ORCACHI_LOCK_PROCESSES`). Tests cover it, but it has not run against a real locked session.
+- The audio recorded while the app connects arrives in one burst and plays back in real time. Stopping takes that much longer: 0.2 to 0.4 s on a warm connection, up to 2.7 s on a cold one.
+- The face redraws at about 30 fps while the app is open. The battery cost is not measured.
+- Orca reports agent state through hooks that it installs per agent CLI (Claude Code, Codex and others, but not opencode). For a CLI without a hook, `orca agent list` can omit sessions or show a stale state.
+
+## Stack
+
+| Layer      | Tech                                             |
+| ---------- | ------------------------------------------------ |
+| Daemon     | Python 3.11+, aiohttp                            |
+| Audio      | PipeWire virtual sink and microphone, `pw-cat`   |
+| Keystrokes | Sway (`swaymsg`) and `wtype`                     |
+| Watch app  | Kotlin, Jetpack Compose (`Canvas`), OkHttp       |
+| Network    | Tailscale (userspace SOCKS5 on the watch) or LAN |
+| Build      | Podman, Gradle with AGP 9                        |
+
+More: [`PLAN.md`](PLAN.md).
+
+## Requirements
+
+- A notebook running Sway on Wayland, with PipeWire (`pipewire-pulse`), `wtype`, `swaymsg`, `pactl`, `pw-cat`, `pgrep` and Python 3.11+ with `aiohttp`.
+- Orca running as a window (Wayland `app_id` `orca`).
+- A Wear OS watch with Wi-Fi and wireless debugging. The app targets Wear OS 3 and later, and the author tests it on a Galaxy Watch5 Pro with Wear OS 6.
+- Tailscale on the notebook, plus [TailSocks](https://f-droid.org/packages/io.github.bropines.tailscaled/) in proxy mode on the watch. The official Tailscale app crashes on Wear OS (see [`PLAN.md`](PLAN.md), section 5.0). A LAN works as well.
+- Podman and `adb` on the notebook, to build and install the app.
+
+## Quick start
+
+### 1. Virtual microphone
+
+```bash
+mkdir -p ~/.config/pipewire/pipewire-pulse.conf.d
+cp pipewire/50-watchmic.conf ~/.config/pipewire/pipewire-pulse.conf.d/
+```
+
+Restart `pipewire-pulse` (or log out and in), then check that `watch_mic` shows up:
+
+```bash
+pactl list short sources
+```
+
+In Orca, open **Settings, Voice**, pick **WatchMic** as the microphone and download a speech model.
+
+### 2. Daemon
+
+```bash
 cp .env.example .env
-daemon/run.sh --gen-token        # pegar el resultado en ORCACHI_TOKEN
-$EDITOR .env                     # ORCACHI_ADB_SERIAL, ORCACHI_ALLOW_FROM, red
-daemon/run.sh --check            # valida config y entorno, no escucha
-daemon/run.sh                    # arranca
+daemon/run.sh --gen-token   # paste the output into ORCACHI_TOKEN
+$EDITOR .env                # ORCACHI_ALLOW_FROM, ORCACHI_ADB_SERIAL, network
+daemon/run.sh --check       # validates config and environment, does not listen
+daemon/run.sh
 ```
 
-`run.sh` carga `.env`; lo que ya esté exportado en la shell tiene prioridad (`ORCACHI_PORT=9000 daemon/run.sh`). Usa `/usr/bin/python3` (necesita `aiohttp`); se cambia con `ORCACHI_PYTHON`.
-
-Para arrancarlo con la sesión, una línea en la config de Sway:
+`run.sh` loads `.env`, and any `ORCACHI_*` variable already exported in your shell takes priority. To start it with the session, add one line to your Sway config:
 
 ```
-exec /ruta/al/repo/daemon/run.sh
+exec /path/to/orcachi/daemon/run.sh
 ```
 
-### API
+### 3. Network
 
-Todas las rutas piden `Authorization: Bearer <token>` y solo aceptan orígenes de `ORCACHI_ALLOW_FROM`. El demonio escucha únicamente en la IP de la interfaz elegida, nunca en `0.0.0.0`.
+**Tailscale.** Run TailSocks on the watch in proxy mode and log it in with an auth key tagged `tag:orcachi-watch`. Then limit the watch to the daemon's port with an ACL grant (replace the IP with your notebook's):
 
-| Método | Ruta | Efecto |
-|---|---|---|
-| `POST` | `/toggle` | empieza o termina el dictado según el estado real |
-| `POST` | `/start`, `/stop` | idempotentes |
-| `POST` | `/action` | `{"action": "tab.next"}`; solo acciones de la lista, máx. una cada 150 ms |
-| `GET` | `/status` | `dictation`, `orca_running`, `orca_capturing`, `mood` |
-
-Errores: `orca_closed`, `audio_unavailable`, `focus_failed`, `no_capture`, `unknown_action`, `rate_limited`, `busy`, `unauthorized`, `forbidden`.
-
-```sh
-set -a; . ./.env; set +a
-curl -H "Authorization: Bearer $ORCACHI_TOKEN" http://<ip-notebook>:8765/status
+```json
+"tagOwners": { "tag:orcachi-watch": ["autogroup:admin"] },
+"grants": [
+  { "src": ["tag:orcachi-watch"], "dst": ["100.64.0.1"], "ip": ["tcp:8765"] }
+]
 ```
 
-## App del reloj (Fase 2 y 3)
+Keep your other grants, and take the watch out of any `"src": ["*"]` rule. `tools/net-check.sh` tests the whole path: direct connection, proxy, latency and the ACL.
 
-Se compila dentro de un contenedor de Podman, sin instalar el SDK de Android en la notebook. Necesita en `.env`: `ORCACHI_TOKEN`, `ORCACHI_WATCH_HOSTS` y, con Tailscale, `ORCACHI_WATCH_PROXY` (ver `.env.example`).
+**LAN.** Set `ORCACHI_NETWORK_MODE=lan` and `ORCACHI_ALLOW_FROM` to the watch's address. On a LAN the token travels in clear text, so prefer Tailscale.
 
-```sh
-wear-app/build.sh      # APK en wear-app/dist/orquita-debug.apk
-wear-app/install.sh    # instala por adb y concede micrófono y notificaciones
+### 4. Watch app
+
+Create the three cache volumes once. The first build downloads Gradle, the SDK platform and the dependencies, several GB in total:
+
+```bash
+for v in gradle-cache android-sdk android-keys; do podman volume create orcachi_$v; done
 ```
 
-La primera vez hay que crear los volúmenes de caché (`orcachi_gradle-cache`, `orcachi_android-sdk`, `orcachi_android-keys`); `compose.yaml` los espera como externos. Con el demonio en `ORCACHI_AUDIO_BACKEND=websocket`: tocar la cara dicta, volver a tocar corta.
+Then set `ORCACHI_TOKEN`, `ORCACHI_WATCH_HOSTS` and, with Tailscale, `ORCACHI_WATCH_PROXY` in `.env`, and build and install:
 
-La cara de Orquita está en `wear-app/.../OrquitaFace.kt`; la referencia de diseño es `estados.svg`.
+```bash
+wear-app/build.sh      # APK in wear-app/dist/orquita-debug.apk
+wear-app/install.sh    # installs over adb and grants microphone and notifications
+```
 
-## Tests
+The build bakes the token into the APK, so keep the APK private. Open the app and tap the face.
 
-```sh
+## Configuration
+
+Set these in `.env`. The daemon reads them at start, and the app build reads the three `ORCACHI_WATCH_*` variables.
+
+| Variable                                | Where  | Description                                                                                                 |
+| --------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------- |
+| `ORCACHI_TOKEN`                         | both   | Bearer token, at least 32 characters. Generate one with `daemon/run.sh --gen-token`                         |
+| `ORCACHI_NETWORK_MODE`                  | daemon | `tailscale` (default), `lan` or `both`                                                                      |
+| `ORCACHI_PORT`                          | daemon | Listen port. Default `8765`                                                                                 |
+| `ORCACHI_TAILSCALE_IFACE`               | daemon | Interface whose IP the daemon binds in `tailscale` mode. Default `tailscale0`                               |
+| `ORCACHI_LAN_IFACE`                     | daemon | Same, for `lan` mode. Default `eth0`                                                                        |
+| `ORCACHI_BIND_HOSTS`                    | daemon | Fixed IPs to bind, comma separated. Overrides the interfaces. The daemon rejects `0.0.0.0`                  |
+| `ORCACHI_ALLOW_FROM`                    | daemon | Allowed source networks. Defaults to `100.64.0.0/10` with Tailscale, and is required otherwise              |
+| `ORCACHI_AUDIO_BACKEND`                 | daemon | `scrcpy` (code default) or `websocket`. `.env.example` sets `websocket`                                     |
+| `ORCACHI_AUDIO_SINK`                    | daemon | Virtual sink name. Default `watch_sink`                                                                     |
+| `ORCACHI_AUDIO_SOURCE`                  | daemon | Virtual microphone name. Default `watch_mic`                                                                |
+| `ORCACHI_ORCA_APP_ID`                   | daemon | Wayland `app_id` of Orca's window. Default `orca`                                                           |
+| `ORCACHI_ORCA_PROCESS`                  | daemon | Process name used when Sway cannot be queried. Default `orca-ide`                                           |
+| `ORCACHI_CAPTURE_MATCH`                 | daemon | Fragments of the binary or app name that mark Orca's capture stream. Default `orca`                         |
+| `ORCACHI_LOCK_PROCESSES`                | daemon | Processes that mean the session is locked. Default `rustlock,swaylock,hyprlock,gtklock,waylock`             |
+| `ORCACHI_SHORTCUT_*`                    | daemon | Orca shortcuts as `mod+mod+key` (`DICTATION`, `TAB_NEXT`, `TAB_PREV`, `TAB_RECENT`, `WORKTREE_UP`, `WORKTREE_DOWN`) |
+| `ORCACHI_ADB_SERIAL`                    | daemon | adb serial of the watch. Required for the `scrcpy` backend when adb sees more than one device               |
+| `ORCACHI_SCRCPY_ARGS`                   | daemon | Arguments for the `scrcpy` backend                                                                          |
+| `ORCACHI_KEEP_STREAM_OPEN`              | daemon | `1` keeps scrcpy running between dictations. Default `0`                                                    |
+| `ORCACHI_WARMUP_MS`, `ORCACHI_SCRCPY_STARTUP_S` | daemon | Settling time after scrcpy starts, and how long to wait for its audio                               |
+| `ORCACHI_LOG_LEVEL`                     | daemon | Python log level. Default `INFO`                                                                            |
+| `ORCACHI_PYTHON`                        | daemon | Interpreter that `run.sh` uses. Default `/usr/bin/python3`, which needs `aiohttp`                           |
+| `ORCACHI_WATCH_HOSTS`                   | app    | `IP:port` destinations, in order of preference. The app keeps the first that answers `/status`              |
+| `ORCACHI_WATCH_PROXY`                   | app    | SOCKS5 proxy for `100.x` destinations, such as `socks5://127.0.0.1:48115`. Empty means no proxy            |
+| `ORCACHI_WATCH_AUDIO_SOURCE`            | app    | `mic` (default), `voice_recognition` or `unprocessed`                                                       |
+
+You can change the app's destinations without rebuilding:
+
+```bash
+adb shell am broadcast -n com.orcachi.orquita/.ConfigReceiver -a com.orcachi.CONFIG \
+  --es hosts "100.64.0.1:8765" --es proxy "socks5://127.0.0.1:48115"
+```
+
+## API
+
+Routes need `Authorization: Bearer <token>` and a source address in `ORCACHI_ALLOW_FROM`.
+
+| Method | Route     | Effect                                                                                             |
+| ------ | --------- | -------------------------------------------------------------------------------------------------- |
+| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked` and `mood`                          |
+| `POST` | `/action` | `{"action": "tab.next"}`. Only the configured navigation actions, at most one every 150 ms         |
+| `POST` | `/stop`   | Ends a dictation                                                                                   |
+| `POST` | `/start`, `/toggle` | Start or toggle dictation. Only with the `scrcpy` backend, where the audio does not come from the app |
+| `GET`  | `/audio`  | WebSocket for the watch app (see below)                                                            |
+
+`/audio` carries one dictation per session. The client sends `{"type":"hello","format":"s16le","rate":16000,"channels":1}`, then binary frames of 20 ms PCM, then `{"type":"stop"}` after it has sent the last audio. The daemon answers `{"type":"state","state":"recording"}` once Orca captures, and `{"type":"state","state":"idle"}` when it finishes. Errors arrive as `{"type":"error","code":...}`.
+
+Error codes: `orca_closed`, `screen_locked`, `audio_unavailable`, `focus_failed`, `no_capture`, `unknown_action`, `rate_limited`, `busy`, `unauthorized` and `forbidden`.
+
+## Development
+
+```bash
 cd daemon && /usr/bin/python3 -m unittest discover -s tests -t . -v
 ```
 
-## Red
+`tools/fake_watch.py` plays a raw 16 kHz PCM file against `/audio`, as the app would. `tools/net-check.sh` checks the notebook and watch connection.
 
-`tools/net-check.sh` verifica la conexión notebook ↔ reloj (PLAN §5.0).
+Debug builds of the app can force a face or a gesture, for screenshots:
+
+```bash
+adb shell am broadcast -n com.orcachi.orquita/.ConfigReceiver -a com.orcachi.CONFIG --es mood listening
+adb shell am broadcast -n com.orcachi.orquita/.ConfigReceiver -a com.orcachi.CONFIG --es behavior glasses
+```
+
+Moods: `sleeping`, `idle`, `working`, `waiting`, `listening`, `thinking`, `celebrating`, `error`. Gestures: `glasses`, `reading`, `phone`, `looking`, `yawn`, `beat`. Use `none` to clear either one.
+
+## Project Structure
+
+`daemon/` (Python), `wear-app/` (Gradle project) and `pipewire/` (virtual microphone). `tools/` holds the network check and the fake watch. [`estados.svg`](estados.svg) is the design reference for Orquita, and [`PLAN.md`](PLAN.md) holds the plan, the measurements and the decisions.
+
+## About
+
+Personal project, built to dictate to Orca from a watch on the desk.
+
+## License
+
+MIT - see [LICENSE](LICENSE) for details.
+
+---
+
+_Mendoza, Argentina · Nicolás Correa ([ncorrea-13](https://github.com/ncorrea-13))_
