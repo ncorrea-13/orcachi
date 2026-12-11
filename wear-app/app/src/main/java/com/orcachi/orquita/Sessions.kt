@@ -21,6 +21,13 @@ object Sessions {
     fun onRemote(sessions: List<Session>, focusId: String?, now: Long) {
         val keepChoice = userChoice != null && now - touchedAt < HOLD_MS && sessions.any { it.id == userChoice }
         val id = if (keepChoice) userChoice else focusId
+        // El demonio manda del más reciente al más viejo; mientras se navega el orden queda quieto para no mover la lista bajo el dedo.
+        val before = view.value.sessions.map { it.id }
+        val sessions = if (keepChoice && before.isNotEmpty()) {
+            sessions.sortedBy { s -> before.indexOf(s.id).let { if (it < 0) Int.MAX_VALUE else it } }
+        } else {
+            sessions
+        }
         val index = sessions.indexOfFirst { it.id == id }.let { if (it >= 0) it else if (sessions.isEmpty()) -1 else 0 }
         view.value = View(sessions, index)
         if (!keepChoice) userChoice = null

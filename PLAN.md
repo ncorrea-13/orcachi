@@ -666,3 +666,5 @@ Usa el **giroscopio** (`TYPE_GYROSCOPE`) y el **acelerómetro**. Pensado para cu
 - El mood de los agentes sale del chat en foco (el elegido desde el reloj, o el que elige `pick_focus`), no del conjunto: un chat terminado no se ve "trabajando" porque otro trabaje. La celebración se registra por chat.
 - La vibración de aviso la decide la app: se dispara cuando entra un agente nuevo en `waiting` o `blocked`, esté o no en foco. Usa pulsos de 350 ms a máxima amplitud con uso `ALARM`.
 - Orca no expone cuál es la pestaña activa en su interfaz (`terminal list` no trae ese dato), así que "chat enfocado" significa el elegido desde el reloj.
+- **Orden de los chats (2026-12-11):** el demonio ordena `sessions` del más reciente al más viejo (`updatedAt`). La app congela ese orden mientras el usuario navega (8 s sin tocar), para que la lista no se mueva bajo el dedo.
+- **Cambio de chat:** `terminal switch` de Orca tarda unos 2,5 s por sí solo (medido); el demonio reutiliza la lista de terminales 60 s y reintenta con una lista fresca si el handle quedó viejo. La app espera 0,5 s sin movimiento antes de pedirlo.

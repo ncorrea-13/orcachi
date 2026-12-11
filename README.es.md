@@ -196,7 +196,7 @@ Las rutas piden `Authorization: Bearer <token>` y una dirección de origen dentr
 
 | Método | Ruta      | Efecto                                                                                                  |
 | ------ | --------- | ------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked`, `mood`, `focus` (el chat a mostrar), `sessions` (todas las sesiones de agentes, en un orden estable) y `agents` (conteos) |
+| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked`, `mood`, `focus` (el chat a mostrar), `sessions` (todas las sesiones de agentes, de la más reciente a la más vieja) y `agents` (conteos) |
 | `POST` | `/action` | `{"action": "tab.next"}`. Solo las acciones de navegación configuradas, como máximo una cada 150 ms     |
 | `POST` | `/stop`   | Termina un dictado                                                                                      |
 | `POST` | `/cancel` | Descarta un dictado. No manda ninguna tecla si Orca no está capturando                                  |

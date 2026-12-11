@@ -196,7 +196,7 @@ Routes need `Authorization: Bearer <token>` and a source address in `ORCACHI_ALL
 
 | Method | Route     | Effect                                                                                             |
 | ------ | --------- | -------------------------------------------------------------------------------------------------- |
-| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked`, `mood`, `focus` (the chat to show), `sessions` (every agent session, in a stable order) and `agents` (counts) |
+| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked`, `mood`, `focus` (the chat to show), `sessions` (every agent session, most recent first) and `agents` (counts) |
 | `POST` | `/action` | `{"action": "tab.next"}`. Only the configured navigation actions, at most one every 150 ms         |
 | `POST` | `/stop`   | Ends a dictation                                                                                   |
 | `POST` | `/cancel` | Discards a dictation. Sends no key unless Orca is capturing                                        |

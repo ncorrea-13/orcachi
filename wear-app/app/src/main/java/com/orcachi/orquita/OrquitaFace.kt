@@ -106,7 +106,7 @@ fun OrquitaFace(
             else -> { director.reset(); null to 0f }
         }
         pen.face(mood, t, smoothLevel, behavior, local)
-        if (label != null && behavior == null && mood in LABELLED) {
+        if (label != null && mood in LABELLED) {
             val travel = HEADER_TRAVEL * labelDirection
             if (labelFrom != null && labelSlide < 1f) {
                 pen.header(labelFrom, mood, dx = -travel * labelSlide, alpha = 1f - labelSlide)

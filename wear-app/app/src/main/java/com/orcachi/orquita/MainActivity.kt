@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val RETRY_MS = 3_000L
         const val FLAPPING_MS = 5_000L
-        const val SETTLE_MS = 900L
+        const val SETTLE_MS = 500L
         const val TOAST_MS = 2_500L
         const val TICK_MS = 12L
     }
