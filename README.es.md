@@ -33,6 +33,8 @@ El dictado funciona de punta a punta en un Galaxy Watch5 Pro. Los estados de age
 - **La cara de Orquita:** ocho estados dibujados con `Canvas` de Compose: dormido, en reposo, trabajando, esperando, escuchando, pensando, celebrando y error. Mientras hablás, las ondas de sonido siguen el nivel real del micrófono.
 - **Gestos en reposo:** mientras te espera, Orquita se pone lentes, lee un libro, mira el celular, mira alrededor, bosteza o sigue un ritmo. Un toque interrumpe cualquiera.
 - **Estado real:** el demonio informa si Orca está abierto, si la sesión está bloqueada y si Orca está capturando audio. La cara sigue ese informe.
+- **El chat en la cara:** el demonio elige el chat de agente que te necesita (bloqueado o esperando), si no uno que trabaja, si no el último que terminó. La cara muestra arriba su proyecto y su título, y vibra dos veces cuando un agente empieza a esperar.
+- **Cancelar con Atrás:** el botón de atrás del reloj descarta un dictado en curso. Fuera de un dictado sale de la app como siempre.
 - **Valores seguros por defecto:** el demonio revisa un token y la dirección de origen de cada pedido, y escucha solo en las IPs de las interfaces que elijas. Rechaza `0.0.0.0`. También se niega a apretar teclas con la pantalla bloqueada, porque las teclas llegarían al bloqueador y no a Orca.
 - **Configuración por entorno:** los ajustes son variables `ORCACHI_*`, y [`.env.example`](.env.example) las lista.
 - **Build en contenedor:** Podman compila la app del reloj, así que el equipo no necesita el SDK de Android.
@@ -45,7 +47,7 @@ El dictado funciona de punta a punta en un Galaxy Watch5 Pro. Los estados de age
 | 0    | Red y preparación de la notebook (Tailscale o LAN, mic virtual) | Hecha                                                                                                 |
 | 1    | Demonio y audio por scrcpy                                   | Hecha                                                                                                    |
 | 2    | App del reloj con audio propio                               | Hecha, verificada con el reloj real                                                                      |
-| 3    | Cara animada y estado de los agentes                         | En progreso: 5 de 8 estados siguen el estado real; `working`, `waiting` y `celebrating` necesitan datos de agentes |
+| 3    | Cara animada y estado de los agentes                         | En progreso: los 8 estados siguen el estado y la cara muestra el chat en foco; falta cambiar de chat con el bisel |
 | 4    | Navegación con gestos (bisel, deslizamientos, movimiento)    | Sin empezar                                                                                              |
 
 Límites conocidos:
@@ -53,7 +55,9 @@ Límites conocidos:
 - Orca necesita una ventana abierta y la sesión desbloqueada. La detección del bloqueo compara nombres de proceso (`ORCACHI_LOCK_PROCESSES`). Hay tests que la cubren, pero no corrió contra una sesión bloqueada de verdad.
 - El audio que la app graba mientras conecta llega de golpe y se reproduce en tiempo real. El corte tarda ese tiempo de más: de 0,2 a 0,4 s con la conexión caliente y hasta 2,7 s con la conexión en frío.
 - La cara se redibuja a unos 30 fps mientras la app está abierta. No se midió el gasto de batería.
-- Orca informa el estado de los agentes con hooks que instala por CLI (Claude Code, Codex y otras, pero no opencode). Con una CLI sin hook, `orca agent list` puede omitir sesiones o mostrar un estado viejo.
+- El estado de los agentes sale de `orca agent list`. Comprobé `working`, `waiting` y `celebrating` contra una CLI simulada (`tools/fake_orca_cli.py`), no todavía contra una ejecución real de Claude Code, Codex u opencode. Orca instala hooks de estado por CLI de agente (acá Claude Code y Codex, no opencode), así que el estado de otras CLIs puede llegar tarde.
+- Cada consulta a la CLI de Orca gasta unos 0,5 s de CPU. El demonio consulta solo mientras la app del reloj está abierta y reutiliza la respuesta 8 s.
+- Cancelar manda un Escape suelto. Orca lo toma como "descartar el dictado" solo mientras graba, y en una terminal interrumpiría al agente. El demonio lo manda únicamente cuando ve a Orca capturando, y un dictado que termine en ese mismo instante todavía podría dejar pasar uno.
 
 ## Stack
 
@@ -161,7 +165,11 @@ Definilas en `.env`. El demonio las lee al arrancar, y el build de la app lee la
 | `ORCACHI_ORCA_PROCESS`                  | demonio | Nombre del proceso cuando no se puede consultar a Sway. Por defecto `orca-ide`                               |
 | `ORCACHI_CAPTURE_MATCH`                 | demonio | Fragmentos del binario o del nombre que marcan el stream de captura de Orca. Por defecto `orca`              |
 | `ORCACHI_LOCK_PROCESSES`                | demonio | Procesos que indican sesión bloqueada. Por defecto `rustlock,swaylock,hyprlock,gtklock,waylock`              |
-| `ORCACHI_SHORTCUT_*`                    | demonio | Atajos de Orca como `mod+mod+tecla` (`DICTATION`, `TAB_NEXT`, `TAB_PREV`, `TAB_RECENT`, `WORKTREE_UP`, `WORKTREE_DOWN`) |
+| `ORCACHI_ORCA_CLI`                      | demonio | CLI de Orca. Por defecto `orca-ide`                                                                          |
+| `ORCACHI_ORCA_ENVIRONMENTS`             | demonio | Entornos remotos de Orca a consultar también (selectores de `--environment`, separados por coma). Uno que no responde se omite |
+| `ORCACHI_AGENTS_POLL_SECONDS`           | demonio | Cuánto reutiliza el demonio una consulta de agentes. Por defecto `8`, `0` apaga la función                   |
+| `ORCACHI_AGENTS_RECENT_MINUTES`         | demonio | Cuánto tiempo un chat terminado sigue en la cara. Por defecto `30`                                           |
+| `ORCACHI_SHORTCUT_*`                    | demonio | Atajos de Orca como `mod+mod+tecla` (`DICTATION`, `CANCEL`, `TAB_NEXT`, `TAB_PREV`, `TAB_RECENT`, `WORKTREE_UP`, `WORKTREE_DOWN`) |
 | `ORCACHI_ADB_SERIAL`                    | demonio | Serial de adb del reloj. Obligatorio con el backend `scrcpy` si adb ve más de un dispositivo                 |
 | `ORCACHI_SCRCPY_ARGS`                   | demonio | Argumentos del backend `scrcpy`                                                                              |
 | `ORCACHI_KEEP_STREAM_OPEN`              | demonio | `1` deja scrcpy corriendo entre dictados. Por defecto `0`                                                    |
@@ -185,13 +193,14 @@ Las rutas piden `Authorization: Bearer <token>` y una dirección de origen dentr
 
 | Método | Ruta      | Efecto                                                                                                  |
 | ------ | --------- | ------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked` y `mood`                                 |
+| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked`, `mood`, `focus` (proyecto, workspace, título y estado del chat a mostrar) y `agents` (conteos) |
 | `POST` | `/action` | `{"action": "tab.next"}`. Solo las acciones de navegación configuradas, como máximo una cada 150 ms     |
 | `POST` | `/stop`   | Termina un dictado                                                                                      |
+| `POST` | `/cancel` | Descarta un dictado. No manda ninguna tecla si Orca no está capturando                                  |
 | `POST` | `/start`, `/toggle` | Empiezan o alternan el dictado. Solo con el backend `scrcpy`, donde el audio no viene de la app |
 | `GET`  | `/audio`  | WebSocket para la app del reloj (ver abajo)                                                             |
 
-`/audio` lleva un dictado por sesión. El cliente manda `{"type":"hello","format":"s16le","rate":16000,"channels":1}`, después frames binarios de PCM de 20 ms y, tras el último audio, `{"type":"stop"}`. El demonio responde `{"type":"state","state":"recording"}` cuando Orca captura y `{"type":"state","state":"idle"}` cuando termina. Los errores llegan como `{"type":"error","code":...}`.
+`/audio` lleva un dictado por sesión. El cliente manda `{"type":"hello","format":"s16le","rate":16000,"channels":1}`, después frames binarios de PCM de 20 ms y, tras el último audio, `{"type":"stop"}`, o `{"type":"cancel"}` para descartar el dictado. El demonio responde `{"type":"state","state":"recording"}` cuando Orca captura y `{"type":"state","state":"idle"}` cuando termina. Los errores llegan como `{"type":"error","code":...}`.
 
 Códigos de error: `orca_closed`, `screen_locked`, `audio_unavailable`, `focus_failed`, `no_capture`, `unknown_action`, `rate_limited`, `busy`, `unauthorized` y `forbidden`.
 
@@ -201,7 +210,12 @@ Códigos de error: `orca_closed`, `screen_locked`, `audio_unavailable`, `focus_f
 cd daemon && /usr/bin/python3 -m unittest discover -s tests -t . -v
 ```
 
-`tools/fake_watch.py` reproduce un archivo PCM crudo de 16 kHz contra `/audio`, como lo haría la app. `tools/net-check.sh` revisa la conexión entre la notebook y el reloj.
+`tools/fake_watch.py` reproduce un archivo PCM crudo de 16 kHz contra `/audio`, como lo haría la app. `tools/net-check.sh` revisa la conexión entre la notebook y el reloj. `tools/fake_orca_cli.py` reemplaza a la CLI de Orca, para probar los estados de agentes sin correr un agente:
+
+```bash
+echo '[{"state":"waiting","repo":"proy","title":"Arreglar el test de login"}]' > /tmp/agents.json
+FAKE_AGENTS_FILE=/tmp/agents.json ORCACHI_ORCA_CLI=tools/fake_orca_cli.py daemon/run.sh
+```
 
 Los builds de debug de la app pueden forzar una cara o un gesto, para sacar capturas:
 
