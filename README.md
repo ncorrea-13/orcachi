@@ -214,7 +214,7 @@ Error codes: `orca_closed`, `screen_locked`, `audio_unavailable`, `focus_failed`
 cd daemon && /usr/bin/python3 -m unittest discover -s tests -t . -v
 ```
 
-`tools/fake_watch.py` plays a raw 16 kHz PCM file against `/audio`, as the app would. `tools/net-check.sh` checks the notebook and watch connection. `tools/fake_orca_cli.py` stands in for Orca's CLI, so you can try the agent states without running an agent:
+`tools/fake_watch.py` plays a raw 16 kHz PCM file against `/audio`, as the app would. `tools/net-check.sh` checks the notebook and watch connection. `tools/watch_agents.py` prints each state change of Orca's agents as the daemon sees it, which shows what a real agent such as OpenCode reports. `tools/fake_orca_cli.py` stands in for Orca's CLI, so you can try the agent states without running an agent:
 
 ```bash
 echo '[{"state":"waiting","repo":"proj","title":"Fix the login test"}]' > /tmp/agents.json
