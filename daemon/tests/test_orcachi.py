@@ -657,6 +657,28 @@ class StatusAgentsTests(ApiBase):
             body = await (await client.get("/status", headers=self.auth)).json()
         self.assertEqual(body["mood"], "listening")
 
+    async def test_events_pushes_on_connect_and_only_on_change(self) -> None:
+        rows = [row("a", "working", repo="proj")]
+        w = AgentWatcher(self.cfg, runner=lambda *a, **k: _static_runner(listing(*rows))(*a, **k))
+        app = build_app(self.cfg, self.orca, self.audio, self.dictation, w)  # type: ignore[arg-type]
+        async with TestClient(TestServer(app)) as client:
+            ws = await client.ws_connect("/events", headers=self.auth)
+            first = await ws.receive_json(timeout=3)
+            self.assertEqual((first["type"], first["mood"]), ("status", "working"))
+            with self.assertRaises(asyncio.TimeoutError):
+                await ws.receive_json(timeout=1.5)
+            rows[0] = row("a", "waiting", repo="proj")
+            w._fetched_at = None
+            pushed = await ws.receive_json(timeout=3)
+            self.assertEqual(pushed["mood"], "waiting")
+            await ws.close()
+
+    async def test_events_needs_the_token(self) -> None:
+        app = build_app(self.cfg, self.orca, self.audio, self.dictation, AgentWatcher(self.cfg))  # type: ignore[arg-type]
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.get("/events")
+            self.assertEqual(resp.status, 401)
+
 
 def routed_runner(rows: list[dict], terminals: list[dict] | None = None, calls: list | None = None, switch_rc: int = 0):
     """Una CLI de Orca falsa que distingue agent list, terminal list y terminal switch."""

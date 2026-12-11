@@ -26,6 +26,8 @@ FOCUS_MIN_INTERVAL_S = 0.3
 HELLO_TIMEOUT_S = 5.0
 MAX_FRAME_BYTES = 1 << 16
 REBIND_EVERY_S = 5.0
+EVENTS_TICK_S = 1.0
+EVENTS_HEARTBEAT_S = 15.0
 KEEPALIVE_IDLE_S = 30
 KEEPALIVE_INTERVAL_S = 10
 KEEPALIVE_PROBES = 3
@@ -280,22 +282,54 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
     return ws
 
 
+async def status_body(app: web.Application) -> dict[str, object]:
+    """Lo que ve el reloj; lo comparten GET /status y el canal /events."""
+    orca, dictation = app[ORCA], app[DICTATION]
+    orca_running = await orca.is_running()
+    capturing = await dictation.reconcile()
+    locked = await orca.is_locked()
+    snap = await app[AGENTS].snapshot(active=orca_running and not locked)
+    return {
+        "ok": True,
+        "dictation": dictation.state,
+        "orca_running": orca_running,
+        "orca_capturing": capturing,
+        "screen_locked": locked,
+        "mood": compute_mood(orca_running, locked, dictation.state, snap.mood),
+        "focus": snap.focus.public() if snap.focus else None,
+        "sessions": [a.session() for a in snap.sessions],
+        "agents": snap.counts,
+    }
+
+
 async def status(request: web.Request) -> web.Response:
-    orca_running = await request.app[ORCA].is_running()
-    capturing = await request.app[DICTATION].reconcile()
-    locked = await request.app[ORCA].is_locked()
-    snap = await request.app[AGENTS].snapshot(active=orca_running and not locked)
-    mood = compute_mood(orca_running, locked, request.app[DICTATION].state, snap.mood)
-    return ok(
-        request,
-        orca_running=orca_running,
-        orca_capturing=capturing,
-        screen_locked=locked,
-        mood=mood,
-        focus=snap.focus.public() if snap.focus else None,
-        sessions=[a.session() for a in snap.sessions],
-        agents=snap.counts,
-    )
+    return web.json_response(await status_body(request.app))
+
+
+async def events_ws(request: web.Request) -> web.StreamResponse:
+    """Canal persistente daemon -> reloj: manda el estado al conectar y después solo cuando cambia."""
+    ws = web.WebSocketResponse(heartbeat=EVENTS_HEARTBEAT_S)
+    await ws.prepare(request)
+    last: dict[str, object] | None = None
+    reader = asyncio.ensure_future(ws.receive())
+    try:
+        while not ws.closed:
+            body = await status_body(request.app)
+            if body != last:
+                last = body
+                await ws.send_json({"type": "status", **body})
+            done, _ = await asyncio.wait({reader}, timeout=EVENTS_TICK_S)
+            if done:
+                msg = reader.result()
+                if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
+                    break
+                reader = asyncio.ensure_future(ws.receive())
+    except (ConnectionError, asyncio.CancelledError):
+        pass
+    finally:
+        reader.cancel()
+        await ws.close()
+    return ws
 
 
 def build_app(
@@ -314,6 +348,7 @@ def build_app(
     app.router.add_post("/action", action)
     app.router.add_get("/status", status)
     app.router.add_get("/audio", audio_ws)
+    app.router.add_get("/events", events_ws)
     return app
 
 

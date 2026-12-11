@@ -202,7 +202,7 @@ class Config:
             orca_process=name_of("ORCA_PROCESS", "orca-ide", NAME_RE),
             orca_cli=name_of("ORCA_CLI", "orca-ide", PATH_RE),
             orca_environments=environments,
-            agents_poll_seconds=integer("AGENTS_POLL_SECONDS", 8, 0, 600),
+            agents_poll_seconds=integer("AGENTS_POLL_SECONDS", 4, 0, 600),
             agents_recent_minutes=integer("AGENTS_RECENT_MINUTES", 30, 1, 1440),
             lock_processes=tuple(
                 p.strip() for p in get("LOCK_PROCESSES", DEFAULT_LOCK_PROCESSES).split(",") if p.strip()
