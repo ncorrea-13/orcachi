@@ -1,0 +1,9 @@
+[project]
+name = "orcachi"
+version = "0.1.0"
+description = "Demonio de Orcachi: dictado y navegación de Orca desde el reloj"
+requires-python = ">=3.11"
+dependencies = ["aiohttp>=3.9"]
+
+[tool.setuptools.packages.find]
+include = ["orcachi*"]

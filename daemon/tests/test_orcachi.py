@@ -1,0 +1,448 @@
+import asyncio
+import unittest
+
+from aiohttp import WSMsgType
+from aiohttp.test_utils import TestClient, TestServer
+
+from orcachi.audio import WatchStream, match_capture, pick_sink_input
+from orcachi.config import Config, ConfigError, Shortcut
+from orcachi.orca import has_window, wtype_args
+from orcachi.server import build_app, compute_mood, peer_allowed, token_ok
+from orcachi.state import Dictation
+
+TOKEN = "t" * 40
+BASE_ENV = {"ORCACHI_TOKEN": TOKEN, "ORCACHI_ALLOW_FROM": "127.0.0.1/32"}
+
+
+def load(**overrides: str) -> Config:
+    return Config.load({**BASE_ENV, **overrides})
+
+
+class ConfigTests(unittest.TestCase):
+    def test_defaults(self) -> None:
+        cfg = Config.load({"ORCACHI_TOKEN": TOKEN})
+        self.assertEqual(cfg.port, 8765)
+        self.assertEqual([str(n) for n in cfg.allow_from], ["100.64.0.0/10"])
+        self.assertEqual(cfg.shortcuts["dictation"], Shortcut(("ctrl",), "e"))
+        self.assertNotIn("dictation", cfg.action_names)
+
+    def test_short_token_rejected(self) -> None:
+        with self.assertRaises(ConfigError) as ctx:
+            Config.load({"ORCACHI_TOKEN": "corto"})
+        self.assertIn("ORCACHI_TOKEN", str(ctx.exception))
+
+    def test_lan_requires_allow_from(self) -> None:
+        with self.assertRaises(ConfigError):
+            Config.load({"ORCACHI_TOKEN": TOKEN, "ORCACHI_NETWORK_MODE": "lan"})
+
+    def test_never_binds_all_interfaces(self) -> None:
+        for host in ("0.0.0.0", "::"):
+            with self.assertRaises(ConfigError):
+                load(ORCACHI_BIND_HOSTS=host)
+
+    def test_shortcut_override_and_validation(self) -> None:
+        cfg = load(ORCACHI_SHORTCUT_DICTATION="ctrl+alt+F9")
+        self.assertEqual(cfg.shortcuts["dictation"], Shortcut(("ctrl", "alt"), "F9"))
+        for bad in ("ctrl+;", "hyper+e", "ctrl+", ""):
+            with self.assertRaises(ConfigError, msg=bad):
+                load(ORCACHI_SHORTCUT_TAB_NEXT=bad)
+
+    def test_all_problems_reported_together(self) -> None:
+        with self.assertRaises(ConfigError) as ctx:
+            Config.load({"ORCACHI_PORT": "x", "ORCACHI_NETWORK_MODE": "wifi"})
+        text = str(ctx.exception)
+        for name in ("TOKEN", "PORT", "NETWORK_MODE"):
+            self.assertIn(name, text)
+
+
+class PureLogicTests(unittest.TestCase):
+    def test_wtype_args_release_in_reverse(self) -> None:
+        sc = Shortcut(("ctrl", "shift"), "bracketright")
+        self.assertEqual(
+            wtype_args(sc),
+            ["-M", "ctrl", "-M", "shift", "-k", "bracketright", "-m", "shift", "-m", "ctrl"],
+        )
+
+    def test_has_window_nested_and_xwayland(self) -> None:
+        tree = {"nodes": [{"nodes": [], "floating_nodes": [{"app_id": "orca"}]}]}
+        self.assertTrue(has_window(tree, "orca"))
+        self.assertTrue(has_window({"window_properties": {"class": "Orca"}}, "orca"))
+        self.assertFalse(has_window({"nodes": [{"app_id": "foot"}]}, "orca"))
+
+    def test_pick_sink_input_prefers_pid(self) -> None:
+        items = [
+            {"index": 1, "properties": {"application.name": "scrcpy"}},
+            {"index": 2, "properties": {"application.process.id": "42"}},
+        ]
+        self.assertEqual(pick_sink_input(items, 42)["index"], 2)
+        self.assertEqual(pick_sink_input(items, 99)["index"], 1)
+        self.assertIsNone(pick_sink_input([], 1))
+
+    def test_match_capture(self) -> None:
+        outs = [
+            {"index": 1, "source": 7, "properties": {"application.process.binary": "orca-ide"}},
+            {"index": 2, "source": 7, "properties": {"application.name": "pw-cat"}},
+            {"index": 3, "source": 8, "properties": {"application.process.binary": "orca-ide"}},
+        ]
+        self.assertEqual([o["index"] for o in match_capture(outs, 7, ("orca",))], [1])
+
+    def test_mood_priorities(self) -> None:
+        self.assertEqual(compute_mood(False, False, "recording"), "sleeping")
+        self.assertEqual(compute_mood(True, True, "idle"), "sleeping")
+        self.assertEqual(compute_mood(True, False, "recording"), "listening")
+        self.assertEqual(compute_mood(True, False, "stopping"), "thinking")
+        self.assertEqual(compute_mood(True, False, "starting"), "idle")
+        self.assertEqual(compute_mood(True, False, "idle"), "idle")
+
+    def test_peer_and_token(self) -> None:
+        cfg = Config.load({"ORCACHI_TOKEN": TOKEN})
+        self.assertTrue(peer_allowed("100.64.0.2", cfg))
+        self.assertTrue(peer_allowed("::ffff:100.64.0.2", cfg))
+        self.assertFalse(peer_allowed("192.168.1.5", cfg))
+        self.assertFalse(peer_allowed("", cfg))
+        self.assertTrue(token_ok(f"Bearer {TOKEN}", TOKEN))
+        self.assertFalse(token_ok(f"Bearer {TOKEN}x", TOKEN))
+        self.assertFalse(token_ok(TOKEN, TOKEN))
+        self.assertFalse(token_ok("", TOKEN))
+
+
+class FakeAudio:
+    def __init__(self) -> None:
+        self.capturing = False
+        self.running = False
+        self.fail: str | None = None
+
+    async def ensure_running(self) -> None:
+        if self.fail:
+            from orcachi.audio import audio_unavailable
+
+            raise audio_unavailable(self.fail)
+        self.running = True
+
+    async def capture_streams(self) -> list[dict]:
+        return [{"index": 1}] if self.capturing else []
+
+    async def stop(self) -> None:
+        self.running = False
+
+
+class FakeOrca:
+    def __init__(self, audio: FakeAudio, cfg: Config) -> None:
+        self.audio, self.cfg = audio, cfg
+        self.running = True
+        self.locked = False
+        self.sent: list[Shortcut] = []
+        self.dictation_works = True
+
+    async def is_running(self) -> bool:
+        return self.running
+
+    async def is_locked(self) -> bool:
+        return self.locked
+
+    async def focus_and_send(self, shortcut: Shortcut) -> None:
+        self.sent.append(shortcut)
+        if shortcut == self.cfg.shortcuts["dictation"] and self.dictation_works:
+            self.audio.capturing = not self.audio.capturing
+
+
+class ApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        import orcachi.state as state_mod
+
+        state_mod.START_CONFIRM_S = 0.3
+        state_mod.STOP_RELEASE_S = 0.3
+        self.cfg = load()
+        self.audio = FakeAudio()
+        self.orca = FakeOrca(self.audio, self.cfg)
+        self.dictation = Dictation(self.cfg, self.orca, self.audio)  # type: ignore[arg-type]
+        app = build_app(self.cfg, self.orca, self.audio, self.dictation)  # type: ignore[arg-type]
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        self.auth = {"Authorization": f"Bearer {TOKEN}"}
+
+    async def asyncTearDown(self) -> None:
+        await self.client.close()
+
+    async def post(self, path: str, **kw):
+        return await self.client.post(path, headers=self.auth, **kw)
+
+    async def test_auth_required(self) -> None:
+        self.assertEqual((await self.client.get("/status")).status, 401)
+        bad = await self.client.get("/status", headers={"Authorization": "Bearer nope"})
+        self.assertEqual(bad.status, 401)
+        self.assertEqual((await self.client.get("/nada", headers=self.auth)).status, 404)
+
+    async def test_source_not_allowed(self) -> None:
+        cfg = Config.load({"ORCACHI_TOKEN": TOKEN, "ORCACHI_ALLOW_FROM": "10.9.9.9/32"})
+        app = build_app(cfg, self.orca, self.audio, self.dictation)  # type: ignore[arg-type]
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.get("/status", headers=self.auth)
+            self.assertEqual(resp.status, 403)
+
+    async def test_toggle_cycle(self) -> None:
+        resp = await self.post("/toggle")
+        self.assertEqual((await resp.json())["dictation"], "recording")
+        self.assertTrue(self.audio.running)
+        resp = await self.post("/toggle")
+        self.assertEqual((await resp.json())["dictation"], "idle")
+        self.assertFalse(self.audio.running)
+        self.assertEqual(len(self.orca.sent), 2)
+
+    async def test_start_and_stop_are_idempotent(self) -> None:
+        await self.post("/start")
+        await self.post("/start")
+        self.assertEqual(len(self.orca.sent), 1)
+        await self.post("/stop")
+        await self.post("/stop")
+        self.assertEqual(len(self.orca.sent), 2)
+
+    async def test_orca_closed(self) -> None:
+        self.orca.running = False
+        resp = await self.post("/start")
+        self.assertEqual(resp.status, 409)
+        self.assertEqual((await resp.json())["error"], "orca_closed")
+        self.assertEqual(self.dictation.state, "idle")
+
+    async def test_screen_locked_blocks_dictation_and_actions(self) -> None:
+        self.orca.locked = True
+        resp = await self.post("/start")
+        self.assertEqual(resp.status, 409)
+        self.assertEqual((await resp.json())["error"], "screen_locked")
+        resp = await self.post("/action", json={"action": "tab.next"})
+        self.assertEqual((await resp.json())["error"], "screen_locked")
+        self.assertEqual(self.orca.sent, [])
+        self.assertFalse(self.audio.running)
+        body = await (await self.client.get("/status", headers=self.auth)).json()
+        self.assertTrue(body["screen_locked"])
+
+    async def test_audio_unavailable_leaves_idle(self) -> None:
+        self.audio.fail = "sin reloj"
+        resp = await self.post("/start")
+        self.assertEqual(resp.status, 503)
+        self.assertEqual((await resp.json())["error"], "audio_unavailable")
+        self.assertEqual(self.dictation.state, "idle")
+        self.assertEqual(self.orca.sent, [])
+
+    async def test_no_capture_is_reported_and_cleaned_up(self) -> None:
+        self.orca.dictation_works = False
+        resp = await self.post("/start")
+        self.assertEqual(resp.status, 504)
+        self.assertEqual((await resp.json())["error"], "no_capture")
+        self.assertEqual(self.dictation.state, "idle")
+        self.assertFalse(self.audio.running)
+
+    async def test_stop_does_not_resend_shortcut_if_orca_already_stopped(self) -> None:
+        await self.post("/start")
+        self.audio.capturing = False
+        await self.post("/stop")
+        self.assertEqual(len(self.orca.sent), 1)
+        self.assertEqual(self.dictation.state, "idle")
+
+    async def test_status_reconciles_keyboard_dictation(self) -> None:
+        self.audio.capturing = True
+        body = await (await self.client.get("/status", headers=self.auth)).json()
+        self.assertTrue(body["orca_capturing"])
+        self.assertEqual(body["dictation"], "recording")
+        self.assertEqual(body["mood"], "listening")
+
+    async def test_action_whitelist_and_rate_limit(self) -> None:
+        resp = await self.post("/action", json={"action": "tab.next"})
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(self.orca.sent[-1], self.cfg.shortcuts["tab.next"])
+        again = await self.post("/action", json={"action": "tab.next"})
+        self.assertEqual(again.status, 429)
+        for bad in ({"action": "dictation"}, {"action": "rm -rf"}, {"action": 3}):
+            resp = await self.post("/action", json=bad)
+            self.assertEqual((await resp.json())["error"], "unknown_action", bad)
+        resp = await self.post("/action", data="no es json")
+        self.assertEqual((await resp.json())["error"], "bad_request")
+
+
+class FakeStream(WatchStream):
+    """WatchStream sin pw-cat: guarda lo recibido y simula la captura de Orca."""
+
+    def __init__(self, cfg: Config) -> None:
+        super().__init__(cfg)
+        self.capturing = False
+        self.is_open = False
+        self.flushed = False
+        self.fed: list[bytes] = []
+
+    @property
+    def running(self) -> bool:
+        return self.is_open
+
+    async def open(self) -> None:
+        if self.is_open:
+            from orcachi.errors import OrcachiError
+
+            raise OrcachiError("busy", 409)
+        self.is_open = True
+
+    async def feed(self, chunk: bytes) -> None:
+        self.fed.append(chunk)
+
+    async def ensure_running(self) -> None:
+        pass
+
+    async def flush(self) -> None:
+        self.flushed = True
+
+    async def capture_streams(self) -> list[dict]:
+        return [{"index": 1}] if self.capturing else []
+
+    async def stop(self) -> None:
+        self.is_open = False
+
+
+class WsOrca(FakeOrca):
+    async def focus_and_send(self, shortcut: Shortcut) -> None:
+        self.sent.append(shortcut)
+        if shortcut == self.cfg.shortcuts["dictation"]:
+            self.audio.capturing = not self.audio.capturing
+
+
+HELLO = {"type": "hello", "format": "s16le", "rate": 16000, "channels": 1}
+FRAME = b"\x01\x00" * 320
+
+
+class WsTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        import orcachi.state as state_mod
+
+        state_mod.START_CONFIRM_S = 0.3
+        state_mod.STOP_RELEASE_S = 0.3
+        self.cfg = load(ORCACHI_AUDIO_BACKEND="websocket")
+        self.stream = FakeStream(self.cfg)
+        self.orca = WsOrca(self.stream, self.cfg)  # type: ignore[arg-type]
+        self.dictation = Dictation(self.cfg, self.orca, self.stream)  # type: ignore[arg-type]
+        app = build_app(self.cfg, self.orca, self.stream, self.dictation)  # type: ignore[arg-type]
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        self.auth = {"Authorization": f"Bearer {TOKEN}"}
+
+    async def asyncTearDown(self) -> None:
+        await self.client.close()
+
+    async def connect(self):
+        return await self.client.ws_connect("/audio", headers=self.auth)
+
+    async def settle(self) -> None:
+        for _ in range(50):
+            await asyncio.sleep(0.02)
+            if not self.stream.is_open:
+                return
+
+    async def test_full_session(self) -> None:
+        ws = await self.connect()
+        await ws.send_json(HELLO)
+        await ws.send_bytes(FRAME)
+        self.assertEqual((await ws.receive_json())["state"], "recording")
+        await ws.send_bytes(FRAME)
+        await ws.send_json({"type": "stop"})
+        self.assertEqual((await ws.receive_json())["state"], "idle")
+        self.assertEqual((await ws.receive()).type, WSMsgType.CLOSE)
+        self.assertEqual(len(self.stream.fed), 2)
+        self.assertTrue(self.stream.flushed)
+        self.assertEqual(len(self.orca.sent), 2)
+        self.assertEqual(self.dictation.state, "idle")
+        self.assertFalse(self.stream.is_open)
+
+    async def test_bad_hello_is_rejected(self) -> None:
+        ws = await self.connect()
+        await ws.send_json({"type": "hello", "format": "f32", "rate": 48000, "channels": 2})
+        msg = await ws.receive_json()
+        self.assertEqual((msg["type"], msg["code"]), ("error", "bad_hello"))
+        self.assertEqual(self.orca.sent, [])
+
+    async def test_odd_frame_is_rejected(self) -> None:
+        ws = await self.connect()
+        await ws.send_json(HELLO)
+        await ws.send_bytes(b"\x00\x00\x00")
+        self.assertEqual((await ws.receive_json())["code"], "bad_frame")
+        self.assertEqual(self.orca.sent, [])
+
+    async def test_disconnect_while_recording_stops_dictation(self) -> None:
+        ws = await self.connect()
+        await ws.send_json(HELLO)
+        await ws.send_bytes(FRAME)
+        self.assertEqual((await ws.receive_json())["state"], "recording")
+        await ws.close()
+        await self.settle()
+        self.assertEqual(len(self.orca.sent), 2)
+        self.assertEqual(self.dictation.state, "idle")
+        self.assertFalse(self.stream.capturing)
+
+    async def test_orca_closed_is_reported_over_the_socket(self) -> None:
+        self.orca.running = False
+        ws = await self.connect()
+        await ws.send_json(HELLO)
+        await ws.send_bytes(FRAME)
+        msg = await ws.receive_json()
+        self.assertEqual((msg["type"], msg["code"]), ("error", "orca_closed"))
+        self.assertEqual((await ws.receive()).type, WSMsgType.CLOSE)
+
+    async def test_screen_locked_is_reported_over_the_socket(self) -> None:
+        self.orca.locked = True
+        ws = await self.connect()
+        await ws.send_json(HELLO)
+        await ws.send_bytes(FRAME)
+        await ws.send_bytes(FRAME)
+        await ws.send_bytes(FRAME)
+        first = await ws.receive_json()
+        self.assertEqual((first["type"], first["code"]), ("error", "screen_locked"))
+        self.assertEqual(self.orca.sent, [])
+
+    async def test_second_session_is_busy(self) -> None:
+        first = await self.connect()
+        await first.send_json(HELLO)
+        await first.send_bytes(FRAME)
+        await first.receive_json()
+        resp = await self.client.get("/audio", headers=self.auth)
+        self.assertEqual(resp.status, 409)
+        await first.close()
+
+    async def test_requires_token(self) -> None:
+        resp = await self.client.get("/audio")
+        self.assertEqual(resp.status, 401)
+
+    async def test_wrong_backend(self) -> None:
+        cfg = load()
+        audio = FakeAudio()
+        app = build_app(cfg, FakeOrca(audio, cfg), audio, Dictation(cfg, FakeOrca(audio, cfg), audio))  # type: ignore[arg-type]
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.get("/audio", headers=self.auth)
+            self.assertEqual(resp.status, 503)
+
+
+class PlaybackBacklogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_flush_waits_for_burst_to_finish_playing(self) -> None:
+        import orcachi.audio as audio_mod
+
+        stream = WatchStream(load(ORCACHI_AUDIO_BACKEND="websocket"))
+
+        class Pipe:
+            def write(self, data: bytes) -> None:
+                pass
+
+            async def drain(self) -> None:
+                pass
+
+        class Proc:
+            returncode = None
+            stdin = Pipe()
+
+        stream._pw = Proc()  # type: ignore[assignment]
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        await stream.feed(b"\x00" * int(audio_mod.BYTES_PER_S * 0.6))
+        self.assertAlmostEqual(stream._play_end - t0, 0.6, delta=0.05)
+        await stream.feed(b"\x00" * int(audio_mod.BYTES_PER_S * 0.4))
+        self.assertAlmostEqual(stream._play_end - t0, 1.0, delta=0.05)
+        await stream.flush()
+        self.assertGreaterEqual(loop.time() - t0, 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
