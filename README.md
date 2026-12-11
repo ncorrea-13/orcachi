@@ -34,6 +34,7 @@ Dictation works end to end on a Galaxy Watch5 Pro. The agent states of the face 
 - **Idle gestures:** while it waits for you, Orquita puts on glasses, reads a book, scrolls a phone, looks around, yawns or follows a beat. A tap interrupts any of them.
 - **Real state:** the daemon reports whether Orca is open, whether the session is locked and whether Orca is capturing audio. The face follows that report.
 - **The chat on the face:** the daemon picks the agent chat that needs you (blocked or waiting), else one that is working, else the last one that finished. The face shows its project and title on top, and buzzes twice when an agent starts waiting.
+- **Pick the chat from the watch:** one dot per agent session sits on the ring, colored by state, and the selected one shows its project and title. Turn the bezel, drag a finger around the ring or swipe with two fingers to move the selection. When you stop for 0.7 s, Orca switches to that chat.
 - **Cancel with Back:** the watch's back button discards a dictation in progress. Outside a dictation it leaves the app as usual.
 - **Safe defaults:** the daemon checks a bearer token and the source address of each request, and binds only to the IPs of the interfaces you choose. It refuses `0.0.0.0`. It also refuses to press keys while the screen is locked, because the keys would reach the locker instead of Orca.
 - **Configuration by environment:** settings are `ORCACHI_*` variables, and [`.env.example`](.env.example) lists them.
@@ -47,7 +48,7 @@ Dictation works end to end on a Galaxy Watch5 Pro. The agent states of the face 
 | 0     | Network and notebook setup (Tailscale or LAN, virtual mic)  | Done                                                                                               |
 | 1     | Daemon and audio over scrcpy                                | Done                                                                                               |
 | 2     | Watch app with its own audio                                | Done, verified with the real watch                                                                 |
-| 3     | Animated face and agent state                               | In progress: all 8 moods follow state and the face shows the focused chat; chat switching with the bezel is next |
+| 3     | Animated face and agent state                               | In progress: all 8 moods follow state, the face shows the chat and you can switch chats from the watch; real Claude Code or Codex runs are still unchecked |
 | 4     | Navigation with gestures (bezel, swipes, motion)            | Not started                                                                                        |
 
 Known limits:
@@ -56,6 +57,8 @@ Known limits:
 - The audio recorded while the app connects arrives in one burst and plays back in real time. Stopping takes that much longer: 0.2 to 0.4 s on a warm connection, up to 2.7 s on a cold one.
 - The face redraws at about 30 fps while the app is open. The battery cost is not measured.
 - Agent state comes from `orca agent list`. I checked `working`, `waiting` and `celebrating` against a simulated CLI (`tools/fake_orca_cli.py`), not yet against a live Claude Code, Codex or opencode run. Orca installs status hooks per agent CLI (Claude Code and Codex here, not opencode), so state for other CLIs may lag.
+- Switching only works for agents that run in a terminal tab, and the daemon does not read Orca's visible tab back: if you click another tab on the notebook, the dots on the watch do not follow. A selection made on the watch holds for 5 minutes, then the face goes back to the automatic pick.
+- A circular drag cannot start at the very top of the ring: the system takes it for the pull-down panel. The two-finger swipe is not tested on hardware, because adb injects a single finger.
 - Each query to Orca's CLI costs about 0.5 s of CPU. The daemon asks only while the watch app is open and reuses the answer for 8 s.
 - Cancel sends a plain Escape. Orca treats it as "discard the dictation" only while it records, and in a terminal it would interrupt the agent. The daemon sends it only when it sees Orca capturing, and a dictation that ends in the same instant could still let one through.
 
@@ -193,16 +196,17 @@ Routes need `Authorization: Bearer <token>` and a source address in `ORCACHI_ALL
 
 | Method | Route     | Effect                                                                                             |
 | ------ | --------- | -------------------------------------------------------------------------------------------------- |
-| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked`, `mood`, `focus` (project, workspace, title and state of the chat to show) and `agents` (counts) |
+| `GET`  | `/status` | `dictation`, `orca_running`, `orca_capturing`, `screen_locked`, `mood`, `focus` (the chat to show), `sessions` (every agent session, in a stable order) and `agents` (counts) |
 | `POST` | `/action` | `{"action": "tab.next"}`. Only the configured navigation actions, at most one every 150 ms         |
 | `POST` | `/stop`   | Ends a dictation                                                                                   |
 | `POST` | `/cancel` | Discards a dictation. Sends no key unless Orca is capturing                                        |
+| `POST` | `/focus`  | `{"session": "<id>"}`. Selects that chat and asks Orca to show its terminal tab, at most one every 300 ms |
 | `POST` | `/start`, `/toggle` | Start or toggle dictation. Only with the `scrcpy` backend, where the audio does not come from the app |
 | `GET`  | `/audio`  | WebSocket for the watch app (see below)                                                            |
 
 `/audio` carries one dictation per session. The client sends `{"type":"hello","format":"s16le","rate":16000,"channels":1}`, then binary frames of 20 ms PCM, then `{"type":"stop"}` after it has sent the last audio, or `{"type":"cancel"}` to discard the dictation. The daemon answers `{"type":"state","state":"recording"}` once Orca captures, and `{"type":"state","state":"idle"}` when it finishes. Errors arrive as `{"type":"error","code":...}`.
 
-Error codes: `orca_closed`, `screen_locked`, `audio_unavailable`, `focus_failed`, `no_capture`, `unknown_action`, `rate_limited`, `busy`, `unauthorized` and `forbidden`.
+Error codes: `orca_closed`, `screen_locked`, `audio_unavailable`, `focus_failed`, `no_capture`, `unknown_action`, `session_not_found`, `switch_failed`, `switch_unsupported`, `rate_limited`, `busy`, `unauthorized` and `forbidden`.
 
 ## Development
 
