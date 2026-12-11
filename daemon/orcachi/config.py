@@ -94,6 +94,7 @@ class Config:
     scrcpy_args: tuple[str, ...]
     adb_serial: str
     keep_stream_open: bool
+    audio_latency_ms: int
     warmup_ms: int
     scrcpy_startup_s: int
     capture_match: tuple[str, ...]
@@ -212,6 +213,7 @@ class Config:
             source=name_of("AUDIO_SOURCE", "watch_mic", NAME_RE),
             scrcpy_args=tuple(shlex.split(get("SCRCPY_ARGS", DEFAULT_SCRCPY_ARGS))),
             adb_serial=name_of("ADB_SERIAL", "", SERIAL_RE),
+            audio_latency_ms=integer("AUDIO_LATENCY_MS", 250, 10, 1000),
             keep_stream_open=get("KEEP_STREAM_OPEN", "0").lower() in ("1", "true", "yes", "on"),
             warmup_ms=integer("WARMUP_MS", 1500, 0, 10_000),
             scrcpy_startup_s=integer("SCRCPY_STARTUP_S", 8, 1, 60),

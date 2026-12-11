@@ -164,6 +164,7 @@ Set these in `.env`. The daemon reads them at start, and the app build reads the
 | `ORCACHI_ALLOW_FROM`                    | daemon | Allowed source networks. Defaults to `100.64.0.0/10` with Tailscale, and is required otherwise              |
 | `ORCACHI_AUDIO_BACKEND`                 | daemon | `scrcpy` (code default) or `websocket`. `.env.example` sets `websocket`                                     |
 | `ORCACHI_AUDIO_SINK`                    | daemon | Virtual sink name. Default `watch_sink`                                                                     |
+| `ORCACHI_AUDIO_LATENCY_MS`              | daemon | Playback buffer toward `watch_mic`. Default `250`. The watch Wi-Fi delivers audio in bursts (stalls up to 190 ms measured), and a smaller buffer drops audio as crackle. Lower it only if the delay bothers you |
 | `ORCACHI_AUDIO_SOURCE`                  | daemon | Virtual microphone name. Default `watch_mic`                                                                |
 | `ORCACHI_ORCA_APP_ID`                   | daemon | Wayland `app_id` of Orca's window. Default `orca`                                                           |
 | `ORCACHI_ORCA_PROCESS`                  | daemon | Process name used when Sway cannot be queried. Default `orca-ide`                                           |

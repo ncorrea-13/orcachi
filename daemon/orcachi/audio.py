@@ -207,7 +207,7 @@ class WatchStream(Audio):
             argv = [
                 "pw-cat", "--playback", "--raw", "--target", self.cfg.sink,
                 "--rate", str(STREAM_RATE), "--channels", "1", "--format", "s16",
-                "--latency", "20ms", "-",
+                "--latency", f"{self.cfg.audio_latency_ms}ms", "-",
             ]
             self._stderr_tail.clear()
             self._play_end = 0.0

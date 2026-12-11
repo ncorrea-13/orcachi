@@ -54,6 +54,34 @@ def compute_mood(orca_running: bool, locked: bool, dictation: str, agents: str |
     return agents or "idle"
 
 
+class ArrivalStats:
+    """Cuánto se atrasan los frames del reloj (20 ms cada uno): los huecos largos son cortes audibles."""
+
+    LATE_S = 0.060
+
+    def __init__(self) -> None:
+        self.frames = 0
+        self.late = 0
+        self.worst = 0.0
+        self._last: float | None = None
+
+    def add(self, now: float) -> None:
+        self.frames += 1
+        if self._last is not None:
+            gap = now - self._last
+            self.worst = max(self.worst, gap)
+            if gap > self.LATE_S:
+                self.late += 1
+        self._last = now
+
+    def report(self) -> None:
+        if self.frames:
+            log.info(
+                "frames del reloj: %d, con más de %d ms de atraso: %d, peor hueco: %d ms",
+                self.frames, int(self.LATE_S * 1000), self.late, int(self.worst * 1000),
+            )
+
+
 class Throttle:
     """Deja pasar como mucho un evento cada `interval` segundos."""
 
@@ -239,6 +267,7 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
 
     mic = json.loads(first.data).get("mode") == "mic"
     starter: asyncio.Task[bool] | None = None
+    arrivals = ArrivalStats()
     try:
         await stream.open()
         if mic:
@@ -248,6 +277,7 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
                 if len(msg.data) % 2:
                     await _send(ws, type="error", code="bad_frame", detail="PCM s16le: largo impar")
                     break
+                arrivals.add(time.monotonic())
                 await stream.feed(msg.data)
                 if starter is None and not mic:
                     starter = asyncio.create_task(_start_dictation(ws, dictation))
@@ -289,6 +319,7 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
             except OrcachiError as exc:
                 log.warning("no pude cortar el dictado al cerrar la sesión: %s", exc)
         await stream.stop()
+        arrivals.report()
         await ws.close()
     return ws
 

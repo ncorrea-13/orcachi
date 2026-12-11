@@ -164,6 +164,7 @@ Definilas en `.env`. El demonio las lee al arrancar, y el build de la app lee la
 | `ORCACHI_ALLOW_FROM`                    | demonio | Redes de origen permitidas. Con Tailscale vale `100.64.0.0/10` por defecto; en otros modos es obligatoria    |
 | `ORCACHI_AUDIO_BACKEND`                 | demonio | `scrcpy` (default del código) o `websocket`. `.env.example` define `websocket`                               |
 | `ORCACHI_AUDIO_SINK`                    | demonio | Nombre del sink virtual. Por defecto `watch_sink`                                                            |
+| `ORCACHI_AUDIO_LATENCY_MS`              | demonio | Colchón de reproducción hacia `watch_mic`. Por defecto `250`. El Wi-Fi del reloj entrega el audio en ráfagas (medí atrasos de hasta 190 ms) y un colchón menor pierde audio como estática. Bajalo solo si te molesta la demora |
 | `ORCACHI_AUDIO_SOURCE`                  | demonio | Nombre del micrófono virtual. Por defecto `watch_mic`                                                        |
 | `ORCACHI_ORCA_APP_ID`                   | demonio | `app_id` de Wayland de la ventana de Orca. Por defecto `orca`                                                |
 | `ORCACHI_ORCA_PROCESS`                  | demonio | Nombre del proceso cuando no se puede consultar a Sway. Por defecto `orca-ide`                               |
