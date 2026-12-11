@@ -572,7 +572,7 @@ Reglas:
 - **Pantalla AMOLED:** el personaje se mueve unos píxeles cada tanto (deriva lenta) y el fondo es negro puro, para que no se queme. Brillo bajo en `sleeping` e `idle`.
 - **Tocar** en cualquier parte de la cara = dictar (§7.2). Un toque largo = modo hold (si está habilitado).
 - Pantalla siempre encendida mientras la app está abierta y el reloj cargando (`FLAG_KEEP_SCREEN_ON`). Si no está cargando, usar el modo ambiente.
-- Paleta (la misma del SVG): cian `#7fd8e8` en reposo y trabajo, ámbar `#f5c26b` cuando espera, rojo `#e8606a` cuando escucha, violeta `#b9a6f5` cuando piensa.
+- Paleta (la misma del SVG, **actualizada el 2026-12-11** para que ningún estado comparta color con otro): cian `#7fd8e8` en reposo, índigo `#7c8ad8` dormido, menta `#6ee7a8` trabajando, ámbar `#f5c26b` esperando, rojo `#e8606a` escuchando, violeta `#b9a6f5` pensando, rosa `#f472b6` festejando y rojo anaranjado `#ff6b57` en error. El aro toma un tinte del color del estado (gris en reposo). Las travesuras del reposo llevan accesorios propios: lentes dorados `#ffd166`, libro cálido, celular menta y notas rosas.
 
 **Implementado (2026-12-11), primer tramo de la Fase 3:**
 

@@ -3,28 +3,28 @@
 <desc>Cinco pantallas redondas: dormido, trabajando, esperando, escuchando y pensando.</desc>
 <rect width="680" height="200" rx="12" fill="#f4f4f2"/>
 <g>
-<circle cx="88" cy="80" r="56" fill="#0b0b0c" stroke="#3a3a3e" stroke-width="3"/>
-<path d="M66 78 q8 7 16 0" fill="none" stroke="#7fd8e8" stroke-width="3" stroke-linecap="round"/>
-<path d="M94 78 q8 7 16 0" fill="none" stroke="#7fd8e8" stroke-width="3" stroke-linecap="round"/>
-<path d="M82 100 h12" stroke="#7fd8e8" stroke-width="2" stroke-linecap="round"/>
-<text x="112" y="58" font-size="14" font-weight="500" fill="#7fd8e8">z</text>
-<text x="122" y="48" font-size="12" fill="#7fd8e8">z</text>
+<circle cx="88" cy="80" r="56" fill="#0b0b0c" stroke="#7c8ad8" stroke-opacity="0.5" stroke-width="3"/>
+<path d="M66 78 q8 7 16 0" fill="none" stroke="#7c8ad8" stroke-width="3" stroke-linecap="round"/>
+<path d="M94 78 q8 7 16 0" fill="none" stroke="#7c8ad8" stroke-width="3" stroke-linecap="round"/>
+<path d="M82 100 h12" stroke="#7c8ad8" stroke-width="2" stroke-linecap="round"/>
+<text x="112" y="58" font-size="14" font-weight="500" fill="#7c8ad8">z</text>
+<text x="122" y="48" font-size="12" fill="#7c8ad8">z</text>
 <text x="88" y="160" font-size="12" fill="#444" text-anchor="middle">Dormido</text>
 <text x="88" y="176" font-size="12" fill="#777" text-anchor="middle">Orca cerrado</text>
 </g>
 <g>
-<circle cx="214" cy="80" r="56" fill="#0b0b0c" stroke="#3a3a3e" stroke-width="3"/>
-<ellipse cx="200" cy="72" rx="6" ry="8" fill="#7fd8e8"/>
-<ellipse cx="228" cy="72" rx="6" ry="8" fill="#7fd8e8"/>
+<circle cx="214" cy="80" r="56" fill="#0b0b0c" stroke="#6ee7a8" stroke-opacity="0.5" stroke-width="3"/>
+<ellipse cx="200" cy="72" rx="6" ry="8" fill="#6ee7a8"/>
+<ellipse cx="228" cy="72" rx="6" ry="8" fill="#6ee7a8"/>
 <circle cx="200" cy="76" r="2.5" fill="#0b0b0c"/>
 <circle cx="228" cy="76" r="2.5" fill="#0b0b0c"/>
-<rect x="190" y="94" width="48" height="16" rx="3" fill="#1e2a2e" stroke="#7fd8e8" stroke-width="1.5"/>
-<path d="M196 100 h6 M206 100 h6 M216 100 h6 M226 100 h6 M200 105 h28" stroke="#7fd8e8" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="190" y="94" width="48" height="16" rx="3" fill="#18291f" stroke="#6ee7a8" stroke-width="1.5"/>
+<path d="M196 100 h6 M206 100 h6 M216 100 h6 M226 100 h6 M200 105 h28" stroke="#6ee7a8" stroke-width="1.5" stroke-linecap="round"/>
 <text x="214" y="160" font-size="12" fill="#444" text-anchor="middle">Trabajando</text>
 <text x="214" y="176" font-size="12" fill="#777" text-anchor="middle">agente working</text>
 </g>
 <g>
-<circle cx="340" cy="80" r="56" fill="#0b0b0c" stroke="#3a3a3e" stroke-width="3"/>
+<circle cx="340" cy="80" r="56" fill="#0b0b0c" stroke="#f5c26b" stroke-opacity="0.55" stroke-width="3"/>
 <ellipse cx="326" cy="76" rx="7" ry="9" fill="#f5c26b"/>
 <ellipse cx="354" cy="76" rx="7" ry="9" fill="#f5c26b"/>
 <circle cx="326" cy="76" r="3" fill="#0b0b0c"/>
@@ -47,7 +47,7 @@
 <text x="466" y="176" font-size="12" fill="#777" text-anchor="middle">al tocarlo</text>
 </g>
 <g>
-<circle cx="592" cy="80" r="56" fill="#0b0b0c" stroke="#3a3a3e" stroke-width="3"/>
+<circle cx="592" cy="80" r="56" fill="#0b0b0c" stroke="#b9a6f5" stroke-opacity="0.55" stroke-width="3"/>
 <ellipse cx="580" cy="74" rx="6" ry="8" fill="#b9a6f5"/>
 <ellipse cx="606" cy="74" rx="6" ry="8" fill="#b9a6f5"/>
 <circle cx="582" cy="70" r="2.5" fill="#0b0b0c"/>
