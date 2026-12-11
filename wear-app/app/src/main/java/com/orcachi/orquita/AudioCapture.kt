@@ -34,7 +34,7 @@ class AudioCapture(
         )
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
             rec.release()
-            throw IllegalStateException("No se pudo abrir el micrófono")
+            throw IllegalStateException("Could not open the microphone")
         }
         record = rec
         rec.startRecording()
@@ -48,7 +48,7 @@ class AudioCapture(
         while (running) {
             val read = rec.read(buffer, filled, FRAME_BYTES - filled)
             if (read < 0) {
-                if (running) onError("Error de micrófono ($read)")
+                if (running) onError("Microphone error ($read)")
                 break
             }
             filled += read

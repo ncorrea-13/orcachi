@@ -8,8 +8,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.PowerManager
-import android.os.VibrationEffect
-import android.os.VibratorManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
@@ -38,6 +36,7 @@ private class WsRejected(val code: String?, val detail: String?) : Exception(cod
 
 private sealed interface Event {
     data object StopRequested : Event
+    data object CancelRequested : Event
     data class Server(val type: String, val state: String?, val code: String?, val detail: String?) : Event
     data class Closed(val reason: String) : Event
 }
@@ -53,10 +52,16 @@ class DictationService : LifecycleService() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
+    @Volatile
+    private var connected = false
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         goForeground()
-        if (intent?.action == ACTION_TOGGLE) toggle()
+        when (intent?.action) {
+            ACTION_TOGGLE -> toggle()
+            ACTION_CANCEL -> cancel()
+        }
         return START_NOT_STICKY
     }
 
@@ -67,6 +72,9 @@ class DictationService : LifecycleService() {
                 try {
                     runSession(ConfigStore.load(applicationContext))
                 } finally {
+                    // Si la sesión se cortó desde afuera, la pantalla no puede quedar en "grabando".
+                    val phase = DictationState.flow.value.phase
+                    if (phase != Phase.IDLE && phase != Phase.ERROR) DictationState.set(Phase.IDLE)
                     releaseLocks()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -80,7 +88,23 @@ class DictationService : LifecycleService() {
         }
     }
 
+    /** Botón de atrás: descarta el dictado. Antes de que abra el WebSocket no hay nada en el demonio que cancelar. */
+    private fun cancel() {
+        val job = session
+        if (job == null || !job.isActive) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        when (DictationState.flow.value.phase) {
+            Phase.CONNECTING -> if (connected) inbox?.trySend(Event.CancelRequested) else job.cancel()
+            Phase.RECORDING -> inbox?.trySend(Event.CancelRequested)
+            else -> Unit
+        }
+    }
+
     private suspend fun runSession(cfg: AppConfig) {
+        connected = false
         val events = Channel<Event>(Channel.UNLIMITED)
         inbox = events
         val frames = Channel<ByteArray>(MAX_PREROLL_FRAMES, BufferOverflow.DROP_OLDEST)
@@ -103,7 +127,7 @@ class DictationService : LifecycleService() {
             val host = when (val pick = Net.pickHost(client, cfg)) {
                 is Pick.Found -> pick.host
                 is Pick.Rejected -> return fail(pick.message)
-                Pick.Unreachable -> return fail("Sin conexión")
+                Pick.Unreachable -> return fail("No connection")
             }
 
             val opened = CompletableDeferred<Unit>()
@@ -117,7 +141,8 @@ class DictationService : LifecycleService() {
             ws = socket
             withTimeout(OPEN_TIMEOUT_MS) { opened.await() }
             socket.send(HELLO)
-            Log.i(TAG, "conectado a $host")
+            connected = true
+            Log.i(TAG, "connected to $host")
 
             sender = lifecycleScope.launch(Dispatchers.IO) {
                 for (frame in frames) {
@@ -127,13 +152,13 @@ class DictationService : LifecycleService() {
             }
             awaitOutcome(events, capture, frames, sender, socket)
         } catch (e: TimeoutCancellationException) {
-            fail("Sin conexión")
+            fail("No connection")
         } catch (e: CancellationException) {
             throw e
         } catch (e: WsRejected) {
             fail(describe(e.code, e.detail))
         } catch (e: Exception) {
-            Log.w(TAG, "sesión fallida", e)
+            Log.w(TAG, "session failed", e)
             fail(e.message ?: "Error")
         } finally {
             capture.stop()
@@ -141,6 +166,7 @@ class DictationService : LifecycleService() {
             sender?.cancel()
             ws?.close(1000, null)
             inbox = null
+            connected = false
         }
     }
 
@@ -152,12 +178,24 @@ class DictationService : LifecycleService() {
         ws: WebSocket,
     ) {
         var stopping = false
+        var cancelling = false
         var deadline = now() + RECORDING_TIMEOUT_MS
         while (true) {
             val event = withTimeoutOrNull(maxOf(1L, deadline - now())) { events.receive() }
-                ?: return fail(if (stopping) "El demonio no confirmó el corte" else "El demonio no respondió")
+                ?: return if (cancelling) DictationState.set(Phase.IDLE) else fail(if (stopping) "Daemon did not confirm the stop" else "Daemon did not respond")
             when (event) {
-                Event.StopRequested -> if (!stopping) {
+                Event.CancelRequested -> if (!stopping && !cancelling) {
+                    cancelling = true
+                    // Se descarta: sin cola de 500 ms y sin esperar a que termine de sonar lo ya enviado.
+                    capture.stop()
+                    frames.close()
+                    sender.cancel()
+                    ws.send(CANCEL)
+                    DictationState.set(Phase.IDLE)
+                    buzz(40, 60, 40)
+                    deadline = now() + CANCEL_TIMEOUT_MS
+                }
+                Event.StopRequested -> if (!stopping && !cancelling) {
                     stopping = true
                     DictationState.set(Phase.STOPPING)
                     delay(TAIL_MS)
@@ -168,19 +206,19 @@ class DictationService : LifecycleService() {
                     deadline = now() + STOP_TIMEOUT_MS
                 }
                 is Event.Server -> when {
-                    event.type == "state" && event.state == "recording" && !stopping -> {
+                    event.type == "state" && event.state == "recording" && !stopping && !cancelling -> {
                         DictationState.set(Phase.RECORDING)
                         buzz(60)
                         deadline = Long.MAX_VALUE / 2
                     }
                     event.type == "state" && event.state == "idle" -> {
                         DictationState.set(Phase.IDLE)
-                        buzz(150)
+                        if (!cancelling) buzz(150)
                         return
                     }
                     event.type == "error" -> return fail(describe(event.code, event.detail))
                 }
-                is Event.Closed -> return fail(if (stopping) "El corte no se confirmó" else "Conexión perdida")
+                is Event.Closed -> return if (cancelling) DictationState.set(Phase.IDLE) else fail(if (stopping) "Stop not confirmed" else "Connection lost")
             }
         }
     }
@@ -220,22 +258,22 @@ class DictationService : LifecycleService() {
                 403 -> "forbidden"
                 else -> null
             }
-            Log.w(TAG, "el demonio rechazó el WebSocket: HTTP ${response.code} $code ${json?.optString("detail").orEmpty()}")
+            Log.w(TAG, "daemon rejected the WebSocket: HTTP ${response.code} $code ${json?.optString("detail").orEmpty()}")
             return WsRejected(code, json?.optString("detail")?.ifEmpty { null })
         }
     }
 
     private fun describe(code: String?, detail: String?): String = when (code) {
-        "orca_closed" -> "Orca no está abierto"
-        "screen_locked" -> "Notebook bloqueada"
-        "audio_unavailable" -> "Audio no disponible"
-        "focus_failed" -> "No pude enfocar Orca"
-        "no_capture" -> "Orca no empezó a escuchar"
-        "busy" -> "Demonio ocupado"
-        "unauthorized" -> "Token rechazado"
-        "forbidden" -> "Origen no permitido"
-        "bad_hello", "bad_frame" -> "Protocolo inválido"
-        else -> detail?.takeIf { it.isNotBlank() } ?: code ?: "Error del demonio"
+        "orca_closed" -> "Orca is closed"
+        "screen_locked" -> "Notebook locked"
+        "audio_unavailable" -> "Audio unavailable"
+        "focus_failed" -> "Could not focus Orca"
+        "no_capture" -> "Orca did not start listening"
+        "busy" -> "Daemon busy"
+        "unauthorized" -> "Token rejected"
+        "forbidden" -> "Origin not allowed"
+        "bad_hello", "bad_frame" -> "Invalid protocol"
+        else -> detail?.takeIf { it.isNotBlank() } ?: code ?: "Daemon error"
     }
 
     private fun fail(message: String) {
@@ -246,25 +284,17 @@ class DictationService : LifecycleService() {
 
     private fun now() = System.currentTimeMillis()
 
-    private fun buzz(vararg timings: Long) {
-        val vibrator = getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
-        val effect = if (timings.size == 1) {
-            VibrationEffect.createOneShot(timings[0], VibrationEffect.DEFAULT_AMPLITUDE)
-        } else {
-            VibrationEffect.createWaveform(longArrayOf(0, *timings), -1)
-        }
-        vibrator.vibrate(effect)
-    }
+    private fun buzz(vararg timings: Long) = Haptics.buzz(this, *timings)
 
     private fun goForeground() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Dictado", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL, "Dictation", NotificationManager.IMPORTANCE_LOW),
         )
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Orquita")
-            .setContentText("Dictando")
+            .setContentText("Dictating")
             .setOngoing(true)
             .build()
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -289,10 +319,13 @@ class DictationService : LifecycleService() {
 
     companion object {
         private const val ACTION_TOGGLE = "com.orcachi.orquita.TOGGLE"
+        private const val ACTION_CANCEL = "com.orcachi.orquita.CANCEL"
         private const val CHANNEL = "dictation"
         private const val NOTIFICATION_ID = 1
         private const val HELLO = """{"type":"hello","format":"s16le","rate":16000,"channels":1}"""
         private const val STOP = """{"type":"stop"}"""
+        private const val CANCEL = """{"type":"cancel"}"""
+        private const val CANCEL_TIMEOUT_MS = 5_000L
         private const val MAX_PREROLL_FRAMES = 250 // 5 s de audio guardado mientras se conecta
         private const val MAX_QUEUE_BYTES = 128 * 1024L
         private const val OPEN_TIMEOUT_MS = 3_000L
@@ -300,6 +333,11 @@ class DictationService : LifecycleService() {
         private const val STOP_TIMEOUT_MS = 12_000L
         private const val TAIL_MS = 500L
         private const val WAKE_LOCK_MS = 10 * 60 * 1000L
+
+        fun cancel(context: Context) {
+            val intent = Intent(context, DictationService::class.java).setAction(ACTION_CANCEL)
+            ContextCompat.startForegroundService(context, intent)
+        }
 
         fun toggle(context: Context) {
             val intent = Intent(context, DictationService::class.java).setAction(ACTION_TOGGLE)

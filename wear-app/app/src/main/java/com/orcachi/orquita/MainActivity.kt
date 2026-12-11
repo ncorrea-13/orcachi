@@ -3,6 +3,7 @@ package com.orcachi.orquita
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -33,9 +35,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // El reloj está apoyado en el escritorio: mientras la app está abierta la pantalla no se apaga.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // El botón de atrás descarta un dictado en curso; con la app en reposo sale como siempre.
+        val discard = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = DictationService.cancel(this@MainActivity)
+        }
+        onBackPressedDispatcher.addCallback(this, discard)
+        lifecycleScope.launch {
+            DictationState.flow.collect { discard.isEnabled = it.phase == Phase.CONNECTING || it.phase == Phase.RECORDING }
+        }
         setContent {
             val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                if (granted) DictationService.toggle(this) else DictationState.set(Phase.ERROR, "Falta el permiso del micrófono")
+                if (granted) DictationService.toggle(this) else DictationState.set(Phase.ERROR, "Microphone permission missing")
             }
             OrquitaScreen(
                 onTap = {
@@ -54,11 +64,18 @@ class MainActivity : ComponentActivity() {
     private suspend fun pollStatus() {
         while (coroutineContext.isActive) {
             val cfg = ConfigStore.load(applicationContext)
-            DictationState.remote.value = when (val pick = Net.pickHost(Net.client(cfg), cfg)) {
-                is Pick.Found -> Remote(DictationState.parseMood(pick.body) ?: Mood.IDLE)
+            val previous = DictationState.remote.value.mood
+            val next = when (val pick = Net.pickHost(Net.client(cfg), cfg)) {
+                is Pick.Found -> Remote(
+                    DictationState.parseMood(pick.body) ?: Mood.IDLE,
+                    focus = DictationState.parseFocus(pick.body),
+                )
                 is Pick.Rejected -> Remote(Mood.ERROR, pick.message)
-                Pick.Unreachable -> Remote(Mood.ERROR, "Sin conexión")
+                Pick.Unreachable -> Remote(Mood.ERROR, "No connection")
             }
+            DictationState.remote.value = next
+            // Una doble vibración avisa que un agente necesita a una persona (PLAN §8.3).
+            if (next.mood == Mood.WAITING && previous != Mood.WAITING) Haptics.buzz(applicationContext, 80, 100, 80)
             delay(POLL_MS)
         }
     }
@@ -82,15 +99,15 @@ private fun OrquitaScreen(onTap: () -> Unit) {
         Phase.ERROR -> Mood.ERROR
         Phase.CONNECTING, Phase.IDLE -> remote.mood
     }
-    val caption = if (forced != null) forced?.name?.lowercase().orEmpty() else if (forcedBehavior != null) "Tocá para dictar" else when (ui.phase) {
-        Phase.CONNECTING -> "Conectando…"
-        Phase.RECORDING -> "Escuchando"
-        Phase.STOPPING -> "Transcribiendo…"
+    val caption = if (forced != null) forced?.name?.lowercase().orEmpty() else if (forcedBehavior != null) "Tap to dictate" else when (ui.phase) {
+        Phase.CONNECTING -> "Connecting…"
+        Phase.RECORDING -> "Listening"
+        Phase.STOPPING -> "Transcribing…"
         Phase.ERROR -> ui.message.ifEmpty { "Error" }
         Phase.IDLE -> when (remote.mood) {
-            Mood.ERROR -> remote.note.ifEmpty { "Sin conexión" }
-            Mood.SLEEPING -> "Orca no disponible"
-            else -> "Tocá para dictar"
+            Mood.ERROR -> remote.note.ifEmpty { "No connection" }
+            Mood.SLEEPING -> "Orca unavailable"
+            else -> "Tap to dictate"
         }
     }
 
@@ -102,7 +119,10 @@ private fun OrquitaScreen(onTap: () -> Unit) {
     ) {
         // Las travesuras solo se juegan cuando está lista para dictar y el demonio está bien.
         val playful = forced == null && ui.phase == Phase.IDLE && remote.mood == Mood.IDLE
+        // El chat solo se muestra en reposo: durante un dictado la cara cuenta otra cosa.
+        val label = remote.focus.takeIf { forced == null && ui.phase == Phase.IDLE }
         OrquitaFace(
+            label = label,
             mood = mood,
             level = ui.level,
             caption = caption,

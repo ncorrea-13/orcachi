@@ -5,7 +5,18 @@ import org.json.JSONObject
 
 enum class Phase { IDLE, CONNECTING, RECORDING, STOPPING, ERROR }
 
-data class Remote(val mood: Mood = Mood.IDLE, val note: String = "")
+/** El chat de un agente de Orca que el demonio eligió mostrar. */
+data class Focus(val repo: String?, val workspace: String?, val title: String?, val state: String?) {
+    /** Primera línea: el proyecto, y el worktree si no es el principal. */
+    val project: String?
+        get() = repo?.let { r -> if (workspace.isNullOrBlank() || workspace in MAIN_WORKSPACES) r else "$r/$workspace" }
+
+    private companion object {
+        val MAIN_WORKSPACES = setOf("main", "master")
+    }
+}
+
+data class Remote(val mood: Mood = Mood.IDLE, val note: String = "", val focus: Focus? = null)
 
 data class UiState(
     val phase: Phase = Phase.IDLE,
@@ -28,6 +39,12 @@ object DictationState {
 
     fun parseMood(body: String): Mood? =
         runCatching { Mood.parse(JSONObject(body).optString("mood")) }.getOrNull()
+
+    fun parseFocus(body: String): Focus? = runCatching {
+        val focus = JSONObject(body).optJSONObject("focus") ?: return null
+        fun text(key: String) = if (focus.isNull(key)) null else focus.optString(key).ifBlank { null }
+        Focus(text("repo"), text("workspace"), text("title"), text("state")).takeIf { it.project != null }
+    }.getOrNull()
 
     fun set(phase: Phase, message: String = "") {
         flow.value = UiState(phase, if (phase == Phase.RECORDING) flow.value.level else 0f, message)

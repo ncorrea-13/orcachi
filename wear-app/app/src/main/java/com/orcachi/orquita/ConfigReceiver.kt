@@ -27,6 +27,6 @@ class ConfigReceiver : BroadcastReceiver() {
         }
         val cfg = ConfigStore.load(context)
         // El token no se loguea.
-        Log.i(TAG, "config: hosts=${cfg.hosts} proxy=${cfg.proxy} token=${if (cfg.token.isEmpty()) "vacío" else "definido"}")
+        Log.i(TAG, "config: hosts=${cfg.hosts} proxy=${cfg.proxy} token=${if (cfg.token.isEmpty()) "empty" else "set"}")
     }
 }

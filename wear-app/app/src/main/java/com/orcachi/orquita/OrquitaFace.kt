@@ -42,6 +42,8 @@ private val FaceFill = Color(0xFF0B0B0C)
 private val Ring = Color(0xFF3A3A3E)
 private val KeyFill = Color(0xFF1E2A2E)
 
+private val LABELLED = setOf(Mood.IDLE, Mood.WORKING, Mood.WAITING, Mood.CELEBRATING)
+
 /** Mitad del ancho de la cara en unidades del SVG (radio 56) más un margen. */
 private const val HALF_EXTENT = 62f
 
@@ -57,6 +59,7 @@ fun OrquitaFace(
     modifier: Modifier = Modifier,
     playful: Boolean = false,
     forcedBehavior: Behavior? = null,
+    label: Focus? = null,
 ) {
     val measurer = rememberTextMeasurer()
     val director = remember { IdleDirector() }
@@ -87,6 +90,7 @@ fun OrquitaFace(
             else -> { director.reset(); null to 0f }
         }
         pen.face(mood, t, smoothLevel, behavior, local)
+        if (label != null && behavior == null && mood in LABELLED) pen.header(label, mood)
         if (caption.isNotEmpty()) pen.caption(caption)
     }
 }
@@ -151,6 +155,37 @@ private class Pen(
         )
         val at = o(x, y - size * 0.85f)
         d.drawText(layout, color.copy(alpha = alpha), Offset(at.x - layout.size.width / 2f, at.y))
+    }
+
+    /** Proyecto y nombre del chat arriba, donde no tapan el texto de estado de abajo. */
+    fun header(focus: Focus, mood: Mood) {
+        val project = focus.project ?: return
+        val accent = when (mood) {
+            Mood.WAITING -> Amber
+            Mood.WORKING, Mood.CELEBRATING -> Cyan
+            else -> White.copy(alpha = 0.75f)
+        }
+        val first = measurer.measure(
+            text = project,
+            style = TextStyle(fontSize = with(d) { (6.5f * u).toSp() }, fontWeight = FontWeight.Bold),
+            overflow = TextOverflow.Ellipsis,
+            softWrap = false,
+            maxLines = 1,
+            constraints = Constraints(maxWidth = (54f * u).toInt()),
+        )
+        val topFirst = o(0f, -47f)
+        d.drawText(first, accent, Offset(topFirst.x - first.size.width / 2f, topFirst.y))
+        val chat = focus.title ?: return
+        val second = measurer.measure(
+            text = chat,
+            style = TextStyle(fontSize = with(d) { (5.5f * u).toSp() }),
+            overflow = TextOverflow.Ellipsis,
+            softWrap = false,
+            maxLines = 1,
+            constraints = Constraints(maxWidth = (72f * u).toInt()),
+        )
+        val topSecond = o(0f, -39f)
+        d.drawText(second, White.copy(alpha = 0.6f), Offset(topSecond.x - second.size.width / 2f, topSecond.y))
     }
 
     fun caption(value: String) {
@@ -358,7 +393,7 @@ private class Pen(
         circle(FaceFill, -14f + jitter, -4f, 3f)
         circle(FaceFill, 14f + jitter, -4f, 3f)
         curve(Amber, -8f, 20f, 0f, 16f, 8f, 20f, 2.5f)
-        text("?", Amber, 28f, -22f + sin(t * 3f) * 2f, 16f, bold = true)
+        text("?", Amber, 28f, -19f + sin(t * 3f) * 2f, 14f, bold = true)
     }
 
     private fun listening(t: Float, level: Float) {

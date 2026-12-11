@@ -57,8 +57,8 @@ object Net {
                 probe.newCall(request).execute().use { response ->
                     when (response.code) {
                         200 -> return@withContext Pick.Found(host, response.body.string())
-                        401 -> return@withContext Pick.Rejected("Token rechazado")
-                        403 -> return@withContext Pick.Rejected("Origen no permitido")
+                        401 -> return@withContext Pick.Rejected("Token rejected")
+                        403 -> return@withContext Pick.Rejected("Origin not allowed")
                         else -> Unit
                     }
                 }
