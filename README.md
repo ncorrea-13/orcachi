@@ -33,7 +33,7 @@ Dictation works end to end on a Galaxy Watch5 Pro. The agent states of the face 
 - **Orquita's face:** eight moods drawn with Compose `Canvas`: sleeping, idle, working, waiting, listening, thinking, celebrating and error. While you speak, the sound waves follow the real microphone level.
 - **Idle gestures:** while it waits for you, Orquita puts on glasses, reads a book, scrolls a phone, looks around, yawns or follows a beat. A tap interrupts any of them.
 - **Real state:** the daemon reports whether Orca is open, whether the session is locked and whether Orca is capturing audio. The face follows that report.
-- **The chat on the face:** the daemon picks the agent chat that needs you (blocked or waiting), else one that is working, else the last one that finished. The face shows its project and title on top, and buzzes twice when an agent starts waiting.
+- **The chat on the face:** the daemon picks the agent chat that needs you (blocked or waiting), else one that is working, else the last one that finished. The face shows its project and title on top and takes its mood from that chat alone: if you pick a chat that already finished, Orquita does not work because another chat does. The watch buzzes hard twice when any agent starts waiting for you, focused or not.
 - **Pick the chat from the watch:** one dot per agent session sits on the ring, colored by state, and the selected one shows its project and title. Turn the bezel, drag a finger around the ring or swipe with two fingers to move the selection. When you stop for 0.7 s, Orca switches to that chat.
 - **Cancel with Back:** the watch's back button discards a dictation in progress. Outside a dictation it leaves the app as usual.
 - **Safe defaults:** the daemon checks a bearer token and the source address of each request, and binds only to the IPs of the interfaces you choose. It refuses `0.0.0.0`. It also refuses to press keys while the screen is locked, because the keys would reach the locker instead of Orca.
@@ -170,7 +170,7 @@ Set these in `.env`. The daemon reads them at start, and the app build reads the
 | `ORCACHI_LOCK_PROCESSES`                | daemon | Processes that mean the session is locked. Default `rustlock,swaylock,hyprlock,gtklock,waylock`             |
 | `ORCACHI_ORCA_CLI`                      | daemon | Orca's CLI. Default `orca-ide`                                                                              |
 | `ORCACHI_ORCA_ENVIRONMENTS`             | daemon | Remote Orca environments to query as well (`--environment` selectors, comma separated). One that does not answer is skipped |
-| `ORCACHI_AGENTS_POLL_SECONDS`           | daemon | How long the daemon reuses an agent query. Default `8`, `0` turns the feature off                           |
+| `ORCACHI_AGENTS_POLL_SECONDS`           | daemon | How long the daemon reuses an agent query. Default `4`, `0` turns the feature off                           |
 | `ORCACHI_AGENTS_RECENT_MINUTES`         | daemon | How long a finished chat stays on the face. Default `30`                                                    |
 | `ORCACHI_SHORTCUT_*`                    | daemon | Orca shortcuts as `mod+mod+key` (`DICTATION`, `CANCEL`, `TAB_NEXT`, `TAB_PREV`, `TAB_RECENT`, `WORKTREE_UP`, `WORKTREE_DOWN`) |
 | `ORCACHI_ADB_SERIAL`                    | daemon | adb serial of the watch. Required for the `scrcpy` backend when adb sees more than one device               |
@@ -203,6 +203,7 @@ Routes need `Authorization: Bearer <token>` and a source address in `ORCACHI_ALL
 | `POST` | `/focus`  | `{"session": "<id>"}`. Selects that chat and asks Orca to show its terminal tab, at most one every 300 ms |
 | `POST` | `/start`, `/toggle` | Start or toggle dictation. Only with the `scrcpy` backend, where the audio does not come from the app |
 | `GET`  | `/audio`  | WebSocket for the watch app (see below)                                                            |
+| `GET`  | `/events` | WebSocket that pushes the `/status` body when it connects and every time it changes. The app falls back to reconnecting if it drops |
 
 `/audio` carries one dictation per session. The client sends `{"type":"hello","format":"s16le","rate":16000,"channels":1}`, then binary frames of 20 ms PCM, then `{"type":"stop"}` after it has sent the last audio, or `{"type":"cancel"}` to discard the dictation. The daemon answers `{"type":"state","state":"recording"}` once Orca captures, and `{"type":"state","state":"idle"}` when it finishes. Errors arrive as `{"type":"error","code":...}`.
 

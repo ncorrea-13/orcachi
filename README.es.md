@@ -33,7 +33,7 @@ El dictado funciona de punta a punta en un Galaxy Watch5 Pro. Los estados de age
 - **La cara de Orquita:** ocho estados dibujados con `Canvas` de Compose: dormido, en reposo, trabajando, esperando, escuchando, pensando, celebrando y error. Mientras hablás, las ondas de sonido siguen el nivel real del micrófono.
 - **Gestos en reposo:** mientras te espera, Orquita se pone lentes, lee un libro, mira el celular, mira alrededor, bosteza o sigue un ritmo. Un toque interrumpe cualquiera.
 - **Estado real:** el demonio informa si Orca está abierto, si la sesión está bloqueada y si Orca está capturando audio. La cara sigue ese informe.
-- **El chat en la cara:** el demonio elige el chat de agente que te necesita (bloqueado o esperando), si no uno que trabaja, si no el último que terminó. La cara muestra arriba su proyecto y su título, y vibra dos veces cuando un agente empieza a esperar.
+- **El chat en la cara:** el demonio elige el chat de agente que te necesita (bloqueado o esperando), si no uno que trabaja, si no el último que terminó. La cara muestra arriba su proyecto y su título y toma su estado solo de ese chat: si elegís uno que ya terminó, Orquita no trabaja porque otro chat lo hace. El reloj vibra fuerte dos veces cuando cualquier agente, en foco o no, empieza a esperarte.
 - **Elegir el chat desde el reloj:** hay un punto por sesión de agente en el aro, con el color de su estado, y la elegida muestra su proyecto y título. Girá el bisel, arrastrá un dedo por el aro o deslizá con dos dedos para mover la elección. Cuando te detenés 0,7 s, Orca cambia a ese chat.
 - **Cancelar con Atrás:** el botón de atrás del reloj descarta un dictado en curso. Fuera de un dictado sale de la app como siempre.
 - **Valores seguros por defecto:** el demonio revisa un token y la dirección de origen de cada pedido, y escucha solo en las IPs de las interfaces que elijas. Rechaza `0.0.0.0`. También se niega a apretar teclas con la pantalla bloqueada, porque las teclas llegarían al bloqueador y no a Orca.
@@ -170,7 +170,7 @@ Definilas en `.env`. El demonio las lee al arrancar, y el build de la app lee la
 | `ORCACHI_LOCK_PROCESSES`                | demonio | Procesos que indican sesión bloqueada. Por defecto `rustlock,swaylock,hyprlock,gtklock,waylock`              |
 | `ORCACHI_ORCA_CLI`                      | demonio | CLI de Orca. Por defecto `orca-ide`                                                                          |
 | `ORCACHI_ORCA_ENVIRONMENTS`             | demonio | Entornos remotos de Orca a consultar también (selectores de `--environment`, separados por coma). Uno que no responde se omite |
-| `ORCACHI_AGENTS_POLL_SECONDS`           | demonio | Cuánto reutiliza el demonio una consulta de agentes. Por defecto `8`, `0` apaga la función                   |
+| `ORCACHI_AGENTS_POLL_SECONDS`           | demonio | Cuánto reutiliza el demonio una consulta de agentes. Por defecto `4`, `0` apaga la función                   |
 | `ORCACHI_AGENTS_RECENT_MINUTES`         | demonio | Cuánto tiempo un chat terminado sigue en la cara. Por defecto `30`                                           |
 | `ORCACHI_SHORTCUT_*`                    | demonio | Atajos de Orca como `mod+mod+tecla` (`DICTATION`, `CANCEL`, `TAB_NEXT`, `TAB_PREV`, `TAB_RECENT`, `WORKTREE_UP`, `WORKTREE_DOWN`) |
 | `ORCACHI_ADB_SERIAL`                    | demonio | Serial de adb del reloj. Obligatorio con el backend `scrcpy` si adb ve más de un dispositivo                 |
@@ -202,6 +202,7 @@ Las rutas piden `Authorization: Bearer <token>` y una dirección de origen dentr
 | `POST` | `/cancel` | Descarta un dictado. No manda ninguna tecla si Orca no está capturando                                  |
 | `POST` | `/focus`  | `{"session": "<id>"}`. Elige ese chat y pide a Orca que muestre su pestaña de terminal, como máximo una cada 300 ms |
 | `POST` | `/start`, `/toggle` | Empiezan o alternan el dictado. Solo con el backend `scrcpy`, donde el audio no viene de la app |
+| `GET`  | `/events` | WebSocket que empuja el cuerpo de `/status` al conectar y cada vez que cambia. Si se cae, la app reconecta |
 | `GET`  | `/audio`  | WebSocket para la app del reloj (ver abajo)                                                             |
 
 `/audio` lleva un dictado por sesión. El cliente manda `{"type":"hello","format":"s16le","rate":16000,"channels":1}`, después frames binarios de PCM de 20 ms y, tras el último audio, `{"type":"stop"}`, o `{"type":"cancel"}` para descartar el dictado. El demonio responde `{"type":"state","state":"recording"}` cuando Orca captura y `{"type":"state","state":"idle"}` cuando termina. Los errores llegan como `{"type":"error","code":...}`.

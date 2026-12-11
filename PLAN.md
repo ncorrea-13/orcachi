@@ -86,7 +86,7 @@ Orca expone `speech.dictation.start / chunk / finish / cancel`: el celular manda
 - **Fase 1:** demonio + audio por scrcpy (prototipo, se prueba con `curl`).
 - **Fase 2:** app del reloj con audio propio y botón (chau ADB y scrcpy).
 - **Fase 3:** Orquita, la cara animada conectada al estado real de los agentes.
-- **Fase 4:** navegación con gestos (bisel, deslizamientos y movimiento).
+- **Fase 4:** navegación con gestos (bisel y deslizamientos; el movimiento quedó fuera, ver §10).
 
 ## 4. Estructura del repo
 
@@ -609,7 +609,7 @@ El Watch 5 tiene un bisel táctil: deslizar el dedo por el borde genera eventos 
 - Arriba o abajo → `worktree.up` / `worktree.down`.
 - **No usar deslizamientos horizontales**, porque en Wear OS deslizar a la derecha cierra la app. Si se quieren usar, hay que desactivar ese comportamiento en la actividad y probar que no rompa la navegación del sistema.
 
-### 9.3 Mover el reloj (experimental, se activa y desactiva desde la configuración)
+### 9.3 Mover el reloj (descartado el 2026-12-11, ver §10)
 
 Usa el **giroscopio** (`TYPE_GYROSCOPE`) y el **acelerómetro**. Pensado para cuando lo agarrás con la mano o lo tenés en un soporte que se puede inclinar:
 
@@ -626,10 +626,10 @@ Usa el **giroscopio** (`TYPE_GYROSCOPE`) y el **acelerómetro**. Pensado para cu
 
 - Una vuelta corta del bisel cambia exactamente una pestaña.
 - Deslizar arriba o abajo cambia de workspace y no cierra la app.
-- En modo movimiento: en 20 intentos de giro rápido hay al menos 18 aciertos, y dejar el reloj apoyado durante 10 minutos produce 0 acciones.
 
 ## 10. Fuera de alcance y a futuro
 
+- **Gestos por movimiento (§9.3):** descartados el 2026-12-11. El bisel y los deslizamientos cubren la navegación.
 - **Cliente oficial de Tailscale y Tailware:** descartados (§5.0.1).
 - **A futuro: tsnet dentro de la app.** Si TailSocks y Termux no quedan estables, la alternativa más limpia es incluir Tailscale en la propia app de Orquita con `tsnet`/`libtailscale` (código Go compilado para Android, en modo userspace, sin `VpnService`). La app sería su propio nodo de la tailnet, sin depender de terceros ni de Termux. Cuesta más armarlo (Go + gomobile/JNI), así que se evalúa después de la Fase 2.
 - Usar la API RPC móvil de Orca (§2.4).
@@ -659,3 +659,10 @@ Usa el **giroscopio** (`TYPE_GYROSCOPE`) y el **acelerómetro**. Pensado para cu
 - wtype: <https://github.com/atx/wtype>
 - Compose for Wear OS: <https://developer.android.com/training/wearables/compose>
 - Entrada rotativa en Wear OS: <https://developer.android.com/training/wearables/user-input/rotary-input>
+
+## Notas de implementación: canal /events y mood por chat (2026-12-11)
+
+- `GET /events` es un WebSocket que manda el cuerpo de `/status` al conectar y solo cuando cambia (el demonio compara cada segundo; la consulta a Orca sigue limitada por `ORCACHI_AGENTS_POLL_SECONDS`, ahora 4 s). La app elige el host con una consulta a `/status`, escucha `/events` y reconecta si se cae.
+- El mood de los agentes sale del chat en foco (el elegido desde el reloj, o el que elige `pick_focus`), no del conjunto: un chat terminado no se ve "trabajando" porque otro trabaje. La celebración se registra por chat.
+- La vibración de aviso la decide la app: se dispara cuando entra un agente nuevo en `waiting` o `blocked`, esté o no en foco. Usa pulsos de 350 ms a máxima amplitud con uso `ALARM`.
+- Orca no expone cuál es la pestaña activa en su interfaz (`terminal list` no trae ese dato), así que "chat enfocado" significa el elegido desde el reloj.
