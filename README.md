@@ -24,13 +24,13 @@ Orcachi turns a Galaxy Watch on your desk into a microphone and a dictation butt
 
 The watch app streams its microphone to a daemon on your notebook. The daemon plays that audio into a virtual PipeWire microphone that Orca uses as its input, and presses Orca's dictation shortcut when you start and stop. **Orquita**, the character on the watch face, shows the state. It sleeps while Orca is closed and opens its eyes wide while you speak.
 
-Dictation works end to end on a Galaxy Watch5 Pro. The agent states of the face are in progress, see [Status](#status). The design notes and the measurements behind each decision live in [`PLAN.md`](PLAN.md), written in Spanish.
+Dictation works end to end on a Galaxy Watch5 Pro. The face follows your agents, and the watch doubles as a live microphone for the whole computer. The design notes and the measurements behind each decision live in [`docs/PLAN.md`](docs/PLAN.md), written in Spanish.
 
 ## Features
 
 - **Dictation from the watch:** tap the face to start, tap again to stop. The app records while it connects and sends that audio first, so the opening words survive a slow connection.
 - **Audio over your own network:** 16 kHz PCM through a WebSocket, over Tailscale or your LAN. The audio stays on your machines.
-- **Orquita's face:** eight moods drawn with Compose `Canvas`: sleeping, idle, working, waiting, listening, thinking, celebrating and error. While you speak, the sound waves follow the real microphone level.
+- **Orquita's face:** nine moods drawn with Compose `Canvas`: sleeping, idle, working, waiting, listening, thinking, celebrating, error and microphone. While you speak, the sound waves follow the real microphone level.
 - **Idle gestures:** while it waits for you, Orquita puts on glasses, reads a book, scrolls a phone, looks around, yawns or follows a beat. A tap interrupts any of them.
 - **Real state:** the daemon reports whether Orca is open, whether the session is locked and whether Orca is capturing audio. The face follows that report.
 - **The chat on the face:** the daemon picks the agent chat that needs you (blocked or waiting), else one that is working, else the last one that finished. The face shows its project and title on top and takes its mood from that chat alone: if you pick a chat that already finished, Orquita does not work because another chat does. The watch buzzes hard twice when any agent starts waiting for you, focused or not.
@@ -49,7 +49,7 @@ Dictation works end to end on a Galaxy Watch5 Pro. The agent states of the face 
 | 0     | Network and notebook setup (Tailscale or LAN, virtual mic)  | Done                                                                                               |
 | 1     | Daemon and audio over scrcpy                                | Done                                                                                               |
 | 2     | Watch app with its own audio                                | Done, verified with the real watch                                                                 |
-| 3     | Animated face and agent state                               | In progress: all 8 moods follow state, the face shows the chat and you can switch chats from the watch; real Claude Code or Codex runs are still unchecked |
+| 3     | Animated face and agent state                               | Done for OpenCode, checked against real runs (`working`, `waiting`, `done`). Claude Code and Codex runs are still unchecked |
 | 4     | Navigation with gestures (ring drag, two-finger swipe)      | Done                                                                                               |
 
 Known limits:
@@ -60,7 +60,7 @@ Known limits:
 - Agent state comes from `orca agent list`. I checked `working`, `waiting` and `celebrating` against a simulated CLI (`tools/fake_orca_cli.py`). Orca reports OpenCode through a plugin it installs in OpenCode's config (`orca-opencode-status.js`), which sends busy, idle and permission or question requests. I read that plugin, but have not yet watched a live OpenCode, Claude Code or Codex run go through those states: `tools/watch_agents.py` does that.
 - Switching only works for agents that run in a terminal tab, and the daemon does not read Orca's visible tab back: if you click another tab on the notebook, the dots on the watch do not follow. A selection made on the watch holds for 5 minutes, then the face goes back to the automatic pick.
 - A circular drag cannot start at the very top of the ring: the system takes it for the pull-down panel. The two-finger swipe works on the author's watch. Automated checks cover only a single finger, because adb cannot inject two.
-- Each query to Orca's CLI costs about 0.5 s of CPU. The daemon asks only while the watch app is open and reuses the answer for 8 s.
+- Each query to Orca's CLI costs about 0.5 s of CPU. The daemon asks only while the watch app is open and reuses the answer for 4 s.
 - Cancel sends a plain Escape. Orca treats it as "discard the dictation" only while it records, and in a terminal it would interrupt the agent. The daemon sends it only when it sees Orca capturing, and a dictation that ends in the same instant could still let one through.
 
 ## Stack
@@ -74,7 +74,7 @@ Known limits:
 | Network    | Tailscale (userspace SOCKS5 on the watch) or LAN |
 | Build      | Podman, Gradle with AGP 9                        |
 
-More: [`PLAN.md`](PLAN.md).
+More: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Requirements
 

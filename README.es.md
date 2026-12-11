@@ -24,13 +24,13 @@ Orcachi convierte un Galaxy Watch apoyado en el escritorio en un micrófono y un
 
 La app del reloj manda su micrófono a un demonio en tu notebook. El demonio reproduce ese audio en un micrófono virtual de PipeWire que Orca usa como entrada, y aprieta el atajo de dictado de Orca cuando empezás y cuando terminás. **Orquita**, el personaje de la cara del reloj, muestra el estado. Duerme mientras Orca está cerrado y abre los ojos de par en par mientras hablás.
 
-El dictado funciona de punta a punta en un Galaxy Watch5 Pro. Los estados de agentes de la cara están en progreso, ver [Estado](#estado). Las notas de diseño y las mediciones detrás de cada decisión están en [`PLAN.md`](PLAN.md).
+El dictado funciona de punta a punta en un Galaxy Watch5 Pro. La cara sigue a tus agentes y el reloj sirve además de micrófono en vivo para toda la computadora. Las notas de diseño y las mediciones detrás de cada decisión están en [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Funcionalidades
 
 - **Dictado desde el reloj:** tocá la cara para empezar y volvé a tocar para terminar. La app graba mientras conecta y manda ese audio primero, así las primeras palabras sobreviven a una conexión lenta.
 - **Audio por tu propia red:** PCM de 16 kHz por WebSocket, sobre Tailscale o tu LAN. El audio queda en tus equipos.
-- **La cara de Orquita:** ocho estados dibujados con `Canvas` de Compose: dormido, en reposo, trabajando, esperando, escuchando, pensando, celebrando y error. Mientras hablás, las ondas de sonido siguen el nivel real del micrófono.
+- **La cara de Orquita:** nueve estados dibujados con `Canvas` de Compose: dormido, en reposo, trabajando, esperando, escuchando, pensando, celebrando, error y micrófono. Mientras hablás, las ondas de sonido siguen el nivel real del micrófono.
 - **Gestos en reposo:** mientras te espera, Orquita se pone lentes, lee un libro, mira el celular, mira alrededor, bosteza o sigue un ritmo. Un toque interrumpe cualquiera.
 - **Estado real:** el demonio informa si Orca está abierto, si la sesión está bloqueada y si Orca está capturando audio. La cara sigue ese informe.
 - **El chat en la cara:** el demonio elige el chat de agente que te necesita (bloqueado o esperando), si no uno que trabaja, si no el último que terminó. La cara muestra arriba su proyecto y su título y toma su estado solo de ese chat: si elegís uno que ya terminó, Orquita no trabaja porque otro chat lo hace. El reloj vibra fuerte dos veces cuando cualquier agente, en foco o no, empieza a esperarte.
@@ -49,7 +49,7 @@ El dictado funciona de punta a punta en un Galaxy Watch5 Pro. Los estados de age
 | 0    | Red y preparación de la notebook (Tailscale o LAN, mic virtual) | Hecha                                                                                                 |
 | 1    | Demonio y audio por scrcpy                                   | Hecha                                                                                                    |
 | 2    | App del reloj con audio propio                               | Hecha, verificada con el reloj real                                                                      |
-| 3    | Cara animada y estado de los agentes                         | En progreso: los 8 estados siguen el estado, la cara muestra el chat y se puede cambiar de chat desde el reloj; faltan probar ejecuciones reales de Claude Code o Codex |
+| 3    | Cara animada y estado de los agentes                         | Hecha para OpenCode, comprobada con ejecuciones reales (`working`, `waiting`, `done`). Faltan probar ejecuciones de Claude Code y Codex |
 | 4    | Navegación con gestos (arrastre por el aro, dos dedos)       | Hecha                                                                                                    |
 
 Límites conocidos:
@@ -60,7 +60,7 @@ Límites conocidos:
 - El estado de los agentes sale de `orca agent list`. Comprobé `working`, `waiting` y `celebrating` contra una CLI simulada (`tools/fake_orca_cli.py`). Orca informa a OpenCode con un plugin que instala en su configuración (`orca-opencode-status.js`), que envía ocupado, libre y pedidos de permiso o pregunta. Leí ese plugin, pero todavía no vi pasar una ejecución real de OpenCode, Claude Code o Codex por esos estados: `tools/watch_agents.py` sirve para eso.
 - Cambiar de chat solo funciona con agentes que corren en una pestaña de terminal, y el demonio no lee de vuelta la pestaña que Orca tiene a la vista: si hacés clic en otra pestaña en la notebook, los puntos del reloj no la siguen. Una elección hecha en el reloj dura 5 minutos y después la cara vuelve a la automática.
 - Un arrastre circular no puede empezar en el tramo más alto del aro: el sistema lo toma por el panel que baja desde arriba. El deslizamiento con dos dedos funciona en el reloj del autor. Las pruebas automáticas cubren solo un dedo, porque adb no puede inyectar dos.
-- Cada consulta a la CLI de Orca gasta unos 0,5 s de CPU. El demonio consulta solo mientras la app del reloj está abierta y reutiliza la respuesta 8 s.
+- Cada consulta a la CLI de Orca gasta unos 0,5 s de CPU. El demonio consulta solo mientras la app del reloj está abierta y reutiliza la respuesta 4 s.
 - Cancelar manda un Escape suelto. Orca lo toma como "descartar el dictado" solo mientras graba, y en una terminal interrumpiría al agente. El demonio lo manda únicamente cuando ve a Orca capturando, y un dictado que termine en ese mismo instante todavía podría dejar pasar uno.
 
 ## Stack
@@ -74,7 +74,7 @@ Límites conocidos:
 | Red       | Tailscale (SOCKS5 en espacio de usuario) o LAN      |
 | Build     | Podman, Gradle con AGP 9                            |
 
-Más: [`PLAN.md`](PLAN.md).
+Más: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Requisitos
 
