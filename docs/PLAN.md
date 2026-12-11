@@ -5,7 +5,7 @@
 >
 > Plan pensado para dárselo a un agente de código. Está ordenado por fases: cada fase tiene tareas, criterios de aceptación y lo que hay que verificar antes de seguir.
 
-![Orquita: estados del personaje](docs/orquita-estados.svg)
+![Orquita: estados del personaje](estados.svg)
 
 ## 1. Objetivo
 
@@ -95,7 +95,7 @@ orcachi/
 ├── PLAN.md
 ├── README.md
 ├── docs/
-│   └── orquita-estados.svg         # referencia visual de los estados
+│   └── estados.svg         # referencia visual de los estados
 ├── pipewire/
 │   └── 50-watchmic.conf            # pipewire-pulse.conf.d: watch_sink + WatchMic
 ├── daemon/                         # paquete Python "orcachi"
@@ -517,7 +517,7 @@ En el reloj: un `ForegroundService` de tipo micrófono con `AudioRecord` (`VOICE
 
 ## 8. Fase 3: Orquita, la cara de los agentes
 
-Referencia visual: [`docs/orquita-estados.svg`](docs/orquita-estados.svg).
+Referencia visual: [`estados.svg`](estados.svg).
 
 ### 8.1 Estado agregado de los agentes (demonio, `agents.py`)
 

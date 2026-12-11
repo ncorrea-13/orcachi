@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="estados.svg" width="680" alt="Orquita, el personaje del reloj: dormido, trabajando, esperando, escuchando y pensando" />
+<img src="docs/icon.svg" width="128" alt="Ícono de Orcachi: la cara de Orquita" />
 
 **Un smartwatch en el escritorio como micrófono y botón de dictado para Orca**
 
@@ -25,6 +25,8 @@ Orcachi convierte un Galaxy Watch apoyado en el escritorio en un micrófono y un
 La app del reloj manda su micrófono a un demonio en tu notebook. El demonio reproduce ese audio en un micrófono virtual de PipeWire que Orca usa como entrada, y aprieta el atajo de dictado de Orca cuando empezás y cuando terminás. **Orquita**, el personaje de la cara del reloj, muestra el estado. Duerme mientras Orca está cerrado y abre los ojos de par en par mientras hablás.
 
 El dictado funciona de punta a punta en un Galaxy Watch5 Pro. La cara sigue a tus agentes y el reloj sirve además de micrófono en vivo para toda la computadora. Las notas de diseño y las mediciones detrás de cada decisión están en [`docs/PLAN.md`](docs/PLAN.md).
+
+<p align="center"><img src="docs/estados.svg" width="680" alt="Orquita, el personaje del reloj: dormido, trabajando, esperando, escuchando y pensando" /></p>
 
 ## Funcionalidades
 
@@ -148,6 +150,18 @@ wear-app/install.sh    # instala por adb y concede micrófono y notificaciones
 ```
 
 El build incrusta el token en el APK, así que mantené el APK en privado. Abrí la app y tocá la cara.
+
+### APK ya compilado
+
+Al pushear un tag como `v0.2.0` corre el workflow de release: prueba el demonio, compila el APK y lo adjunta a un release de GitHub. Ese APK no lleva token ni direcciones. Instalalo y pasale tu configuración por adb:
+
+```bash
+adb install -r orquita-0.2.0.apk
+adb shell am broadcast -n com.orcachi.orquita/.ConfigReceiver -a com.orcachi.CONFIG \
+  --es hosts "100.64.0.1:8765" --es proxy "socks5://127.0.0.1:48115" --es token "<tu token>"
+```
+
+GitHub lo firma con su propia clave de debug, así que Android no deja actualizar un APK que compilaste en tu máquina: corré `adb uninstall com.orcachi.orquita` antes. Después concedé los permisos con `adb shell pm grant com.orcachi.orquita android.permission.RECORD_AUDIO` y lo mismo para `android.permission.POST_NOTIFICATIONS`.
 
 ## Configuración
 

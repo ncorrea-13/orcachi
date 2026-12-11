@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="estados.svg" width="680" alt="Orquita, the character on the watch: asleep, working, waiting, listening and thinking" />
+<img src="docs/icon.svg" width="128" alt="Orcachi icon: Orquita's face" />
 
 **A smartwatch on your desk as a microphone and dictation button for Orca**
 
@@ -25,6 +25,8 @@ Orcachi turns a Galaxy Watch on your desk into a microphone and a dictation butt
 The watch app streams its microphone to a daemon on your notebook. The daemon plays that audio into a virtual PipeWire microphone that Orca uses as its input, and presses Orca's dictation shortcut when you start and stop. **Orquita**, the character on the watch face, shows the state. It sleeps while Orca is closed and opens its eyes wide while you speak.
 
 Dictation works end to end on a Galaxy Watch5 Pro. The face follows your agents, and the watch doubles as a live microphone for the whole computer. The design notes and the measurements behind each decision live in [`docs/PLAN.md`](docs/PLAN.md), written in Spanish.
+
+<p align="center"><img src="docs/estados.svg" width="680" alt="Orquita, the character on the watch: asleep, working, waiting, listening and thinking" /></p>
 
 ## Features
 
@@ -148,6 +150,18 @@ wear-app/install.sh    # installs over adb and grants microphone and notificatio
 ```
 
 The build bakes the token into the APK, so keep the APK private. Open the app and tap the face.
+
+### Prebuilt APK
+
+Pushing a tag such as `v0.2.0` runs the release workflow: it tests the daemon, builds the APK and attaches it to a GitHub release. That APK has no token or addresses inside. Install it and give it your settings over adb:
+
+```bash
+adb install -r orquita-0.2.0.apk
+adb shell am broadcast -n com.orcachi.orquita/.ConfigReceiver -a com.orcachi.CONFIG \
+  --es hosts "100.64.0.1:8765" --es proxy "socks5://127.0.0.1:48115" --es token "<your token>"
+```
+
+GitHub signs it with its own debug key, so Android refuses to update an APK you built locally: run `adb uninstall com.orcachi.orquita` first. Then grant the permissions with `adb shell pm grant com.orcachi.orquita android.permission.RECORD_AUDIO` and the same for `android.permission.POST_NOTIFICATIONS`.
 
 ## Configuration
 
