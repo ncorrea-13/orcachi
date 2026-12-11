@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sin deslizar a la derecha para cerrar: en la mesa un roce accidental cerraba la app. Atrás sigue funcionando. -->
+    <style name="Theme.Orquita" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:windowSwipeToDismiss">false</item>
+    </style>
+</resources>
