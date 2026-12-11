@@ -42,6 +42,9 @@ private val FaceFill = Color(0xFF0B0B0C)
 private val Ring = Color(0xFF3A3A3E)
 private val KeyFill = Color(0xFF1E2A2E)
 
+/** Un punto del aro por sesión de agente; `selected` es la que se muestra arriba. */
+data class Dot(val state: String?, val selected: Boolean)
+
 private val LABELLED = setOf(Mood.IDLE, Mood.WORKING, Mood.WAITING, Mood.CELEBRATING)
 
 /** Mitad del ancho de la cara en unidades del SVG (radio 56) más un margen. */
@@ -60,6 +63,7 @@ fun OrquitaFace(
     playful: Boolean = false,
     forcedBehavior: Behavior? = null,
     label: Focus? = null,
+    dots: List<Dot> = emptyList(),
 ) {
     val measurer = rememberTextMeasurer()
     val director = remember { IdleDirector() }
@@ -91,6 +95,7 @@ fun OrquitaFace(
         }
         pen.face(mood, t, smoothLevel, behavior, local)
         if (label != null && behavior == null && mood in LABELLED) pen.header(label, mood)
+        if (dots.size >= 2 && mood in LABELLED) pen.dots(dots)
         if (caption.isNotEmpty()) pen.caption(caption)
     }
 }
@@ -155,6 +160,28 @@ private class Pen(
         )
         val at = o(x, y - size * 0.85f)
         d.drawText(layout, color.copy(alpha = alpha), Offset(at.x - layout.size.width / 2f, at.y))
+    }
+
+    /** Un punto por sesión repartido por el aro desde las 12 en sentido horario; el elegido es más grande y con borde. */
+    fun dots(list: List<Dot>) {
+        list.forEachIndexed { i, dot ->
+            val angle = -PI.toFloat() / 2f + 2f * PI.toFloat() * i / list.size
+            val x = 56f * cos(angle)
+            val y = 56f * sin(angle)
+            val color = when (dot.state) {
+                "working" -> Cyan
+                "waiting", "blocked" -> Amber
+                else -> White.copy(alpha = 0.45f)
+            }
+            if (dot.selected) {
+                circle(FaceFill, x, y, 4.6f)
+                circle(color, x, y, 3.4f)
+                ring(White, x, y, 4.6f, 1.2f)
+            } else {
+                circle(FaceFill, x, y, 3f)
+                circle(color, x, y, 2.2f)
+            }
+        }
     }
 
     /** Proyecto y nombre del chat arriba, donde no tapan el texto de estado de abajo. */

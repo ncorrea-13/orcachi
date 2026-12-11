@@ -263,18 +263,7 @@ class DictationService : LifecycleService() {
         }
     }
 
-    private fun describe(code: String?, detail: String?): String = when (code) {
-        "orca_closed" -> "Orca is closed"
-        "screen_locked" -> "Notebook locked"
-        "audio_unavailable" -> "Audio unavailable"
-        "focus_failed" -> "Could not focus Orca"
-        "no_capture" -> "Orca did not start listening"
-        "busy" -> "Daemon busy"
-        "unauthorized" -> "Token rejected"
-        "forbidden" -> "Origin not allowed"
-        "bad_hello", "bad_frame" -> "Invalid protocol"
-        else -> detail?.takeIf { it.isNotBlank() } ?: code ?: "Daemon error"
-    }
+    private fun describe(code: String?, detail: String?): String = describeError(code, detail)
 
     private fun fail(message: String) {
         Log.w(TAG, "error: $message")

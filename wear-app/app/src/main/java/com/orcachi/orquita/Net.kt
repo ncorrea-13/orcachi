@@ -3,7 +3,10 @@ package com.orcachi.orquita
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.IOException
 import java.net.Proxy
 import java.net.ProxySelector
@@ -37,6 +40,26 @@ private class TailnetProxySelector(private val proxy: Proxy?) : ProxySelector() 
 }
 
 object Net {
+    /** Pide que Orca muestre el chat `sessionId`. Devuelve `null` si salió bien, o el texto del error. */
+    suspend fun focus(client: OkHttpClient, cfg: AppConfig, host: String, sessionId: String): String? =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("session", sessionId).toString().toRequestBody("application/json".toMediaType())
+            val request = Request.Builder()
+                .url("http://$host/focus")
+                .header("Authorization", "Bearer ${cfg.token}")
+                .post(body)
+                .build()
+            try {
+                client.newBuilder().callTimeout(8_000, TimeUnit.MILLISECONDS).build().newCall(request).execute().use { r ->
+                    if (r.isSuccessful) return@withContext null
+                    val json = runCatching { JSONObject(r.body.string()) }.getOrNull()
+                    describeError(json?.optString("error")?.ifEmpty { null }, json?.optString("detail"))
+                }
+            } catch (_: IOException) {
+                "No connection"
+            }
+        }
+
     // La primera conexión tras un rato inactivo pasa por tailscaled en el reloj y puede tardar más de 1 s.
     private const val PROBE_CALL_TIMEOUT_MS = 2500L
 

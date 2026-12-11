@@ -5,18 +5,20 @@ import org.json.JSONObject
 
 enum class Phase { IDLE, CONNECTING, RECORDING, STOPPING, ERROR }
 
-/** El chat de un agente de Orca que el demonio eligió mostrar. */
-data class Focus(val repo: String?, val workspace: String?, val title: String?, val state: String?) {
-    /** Primera línea: el proyecto, y el worktree si no es el principal. */
-    val project: String?
-        get() = repo?.let { r -> if (workspace.isNullOrBlank() || workspace in MAIN_WORKSPACES) r else "$r/$workspace" }
+/** El chat de un agente de Orca que se muestra arriba de la cara. `project` es `repo` o `repo/worktree`. */
+data class Focus(val id: String?, val project: String?, val title: String?, val state: String?)
 
-    private companion object {
-        val MAIN_WORKSPACES = setOf("main", "master")
-    }
+/** Una sesión de agente: cada una es un punto en el aro. */
+data class Session(val id: String, val project: String?, val title: String?, val state: String?) {
+    fun toFocus() = Focus(id, project, title, state)
 }
 
-data class Remote(val mood: Mood = Mood.IDLE, val note: String = "", val focus: Focus? = null)
+data class Remote(
+    val mood: Mood = Mood.IDLE,
+    val note: String = "",
+    val focus: Focus? = null,
+    val sessions: List<Session> = emptyList(),
+)
 
 data class UiState(
     val phase: Phase = Phase.IDLE,
@@ -40,11 +42,29 @@ object DictationState {
     fun parseMood(body: String): Mood? =
         runCatching { Mood.parse(JSONObject(body).optString("mood")) }.getOrNull()
 
+    private fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).ifBlank { null }
+
     fun parseFocus(body: String): Focus? = runCatching {
         val focus = JSONObject(body).optJSONObject("focus") ?: return null
-        fun text(key: String) = if (focus.isNull(key)) null else focus.optString(key).ifBlank { null }
-        Focus(text("repo"), text("workspace"), text("title"), text("state")).takeIf { it.project != null }
+        Focus(focus.text("id"), focus.text("project") ?: focus.text("repo"), focus.text("title"), focus.text("state"))
+            .takeIf { it.project != null }
     }.getOrNull()
+
+    fun parseSessions(body: String): List<Session> = runCatching {
+        val rows = JSONObject(body).optJSONArray("sessions") ?: return emptyList()
+        (0 until rows.length()).mapNotNull { i ->
+            val row = rows.optJSONObject(i) ?: return@mapNotNull null
+            val id = row.text("id") ?: return@mapNotNull null
+            Session(id, row.text("project"), row.text("title"), row.text("state"))
+        }
+    }.getOrDefault(emptyList())
+
+    /** Aviso breve en el lugar del texto de abajo, por ejemplo "Orca is closed". */
+    val toast = MutableStateFlow<String?>(null)
+
+    /** IP:puerto del demonio que respondió por última vez; el cambio de chat lo reutiliza. */
+    @Volatile
+    var host: String? = null
 
     fun set(phase: Phase, message: String = "") {
         flow.value = UiState(phase, if (phase == Phase.RECORDING) flow.value.level else 0f, message)
