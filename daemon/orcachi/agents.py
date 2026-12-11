@@ -22,6 +22,7 @@ MAX_GAP_FOR_CELEBRATION_S = 60.0
 LOCAL_TIMEOUT_S = 6.0
 REMOTE_TIMEOUT_S = 8.0
 SWITCH_TIMEOUT_S = 10.0
+TERMINALS_TTL_S = 60.0
 # Lo que se elige desde el reloj manda sobre la elección automática durante este tiempo.
 SELECTION_TTL_S = 300.0
 MAIN_WORKSPACES = ("main", "master")
@@ -136,8 +137,8 @@ def agent_mood(focus: Agent | None, celebrating: bool) -> str | None:
 
 
 def order_sessions(agents: list[Agent] | tuple[Agent, ...]) -> tuple[Agent, ...]:
-    """Orden estable (no cambia cuando un agente actualiza su estado), para recorrerlos con el bisel."""
-    return tuple(sorted(agents, key=lambda a: (a.repo or "", a.workspace or "", a.host, a.session_id)))
+    """Del más reciente al más viejo, para recorrerlos con el bisel. El reloj congela este orden mientras se navega."""
+    return tuple(sorted(agents, key=lambda a: (-a.updated_at, a.host, a.session_id)))
 
 
 def count_states(agents: list[Agent] | tuple[Agent, ...]) -> dict[str, int]:
@@ -168,6 +169,7 @@ class AgentWatcher:
         self._working: set[tuple[str, str]] = set()
         self._celebrate_until: dict[tuple[str, str], float] = {}
         self._warned: dict[str, str] = {}
+        self._terminals: dict[str, tuple[float, dict[str, str]]] = {}
         self._selected: tuple[str, str] | None = None
         self._selected_at = 0.0
 
@@ -203,26 +205,43 @@ class AgentWatcher:
         self._selected_at = self._clock()
         return agent
 
+    async def _terminal_handle(self, agent: Agent, refresh: bool) -> str | None:
+        """Handle de la terminal del agente. `terminal list` cuesta ~1 s, así que se reutiliza un rato."""
+        now = self._clock()
+        cached = self._terminals.get(agent.host)
+        if refresh or cached is None or now - cached[0] > TERMINALS_TTL_S:
+            env = [] if agent.host == "local" else ["--environment", agent.host]
+            rc, out, err = await self._run(self.cfg.orca_cli, "terminal", "list", "--json", *env, timeout=LOCAL_TIMEOUT_S)
+            if rc != 0:
+                raise OrcachiError("switch_failed", 502, (err.strip() or f"terminal list rc={rc}")[:120])
+            try:
+                terminals = json.loads(out)["result"]["terminals"]
+            except (ValueError, KeyError, TypeError):
+                raise OrcachiError("switch_failed", 502, "respuesta ilegible de terminal list") from None
+            cached = (now, {f"{t.get('tabId')}:{t.get('leafId')}": t.get("handle") for t in terminals})
+            self._terminals[agent.host] = cached
+        return cached[1].get(agent.pane_key or "")
+
     async def switch(self, agent: Agent) -> None:
         """Pide a Orca que muestre la pestaña del agente: `agent.paneKey` es `tabId:leafId` de una terminal."""
         if agent.kind != "terminal" or not agent.pane_key:
             raise OrcachiError("switch_unsupported", 422, f"no sé enfocar un agente de tipo {agent.kind}")
         env = [] if agent.host == "local" else ["--environment", agent.host]
-        rc, out, err = await self._run(self.cfg.orca_cli, "terminal", "list", "--json", *env, timeout=LOCAL_TIMEOUT_S)
-        if rc != 0:
-            raise OrcachiError("switch_failed", 502, (err.strip() or f"terminal list rc={rc}")[:120])
-        try:
-            terminals = json.loads(out)["result"]["terminals"]
-        except (ValueError, KeyError, TypeError):
-            raise OrcachiError("switch_failed", 502, "respuesta ilegible de terminal list") from None
-        handle = next((t.get("handle") for t in terminals if f"{t.get('tabId')}:{t.get('leafId')}" == agent.pane_key), None)
-        if not handle:
-            raise OrcachiError("session_not_found", 404, "la terminal de ese agente ya no está abierta")
-        rc, _, err = await self._run(
-            self.cfg.orca_cli, "terminal", "switch", "--terminal", handle, *env, timeout=SWITCH_TIMEOUT_S
-        )
-        if rc != 0:
-            raise OrcachiError("switch_failed", 502, (err.strip() or f"terminal switch rc={rc}")[:120])
+        failure = ""
+        # Con la lista reutilizada puede faltar una terminal nueva o sobrar una cerrada: se reintenta con una lista fresca.
+        for refresh in (False, True):
+            handle = await self._terminal_handle(agent, refresh)
+            if not handle:
+                continue
+            rc, _, err = await self._run(
+                self.cfg.orca_cli, "terminal", "switch", "--terminal", handle, *env, timeout=SWITCH_TIMEOUT_S
+            )
+            if rc == 0:
+                return
+            failure = (err.strip() or f"terminal switch rc={rc}")[:120]
+        if failure:
+            raise OrcachiError("switch_failed", 502, failure)
+        raise OrcachiError("session_not_found", 404, "la terminal de ese agente ya no está abierta")
 
     async def snapshot(self, active: bool = True) -> Snapshot:
         """`active` es falso con Orca cerrado o la sesión bloqueada: no se gasta una consulta."""

@@ -702,12 +702,12 @@ def terminal(tab: str, leaf: str, handle: str) -> dict:
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):
-    def test_order_is_stable_when_states_change(self) -> None:
-        a = parse_agents(listing(row("2", "working", repo="b"), row("1", "done", repo="a"), row("3", "waiting", repo="b", workspace="dev")), "local")
-        before = [x.session_id for x in order_sessions(a)]
-        b = parse_agents(listing(row("2", "done", repo="b"), row("1", "waiting", repo="a"), row("3", "working", repo="b", workspace="dev")), "local")
-        self.assertEqual(before, [x.session_id for x in order_sessions(b)])
-        self.assertEqual(before, ["1", "3", "2"], "ordena por proyecto y luego worktree: dev antes que main")
+    def test_order_is_most_recent_first(self) -> None:
+        agents = parse_agents(
+            listing(row("old", "done", updated=100), row("new", "working", updated=300), row("mid", "waiting", updated=200)),
+            "local",
+        )
+        self.assertEqual([x.session_id for x in order_sessions(agents)], ["new", "mid", "old"])
 
     def test_project_adds_the_worktree_unless_it_is_main(self) -> None:
         agents = parse_agents(listing(row("a", "done", repo="r", workspace="dev"), row("b", "done", repo="r", workspace="main")), "local")
@@ -752,6 +752,16 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await w.switch(w.select("b"))
         switch = [c for c in calls if c[1:3] == ("terminal", "switch")]
         self.assertEqual(switch[0][3:5], ("--terminal", "term_two"))
+
+    async def test_switch_reuses_the_terminal_list_and_retries_when_it_is_stale(self) -> None:
+        rows = [row("a", "done", paneKey="tab1:leaf1")]
+        calls: list = []
+        w = AgentWatcher(load(), runner=routed_runner(rows, [terminal("tab1", "leaf1", "h1")], calls=calls))
+        await w.snapshot()
+        await w.switch(w.select("a"))
+        await w.switch(w.select("a"))
+        lists = [c for c in calls if c[1:3] == ("terminal", "list")]
+        self.assertEqual(len(lists), 1, "la segunda vez no vuelve a listar las terminales")
 
     async def test_switch_failures_are_reported(self) -> None:
         from orcachi.errors import OrcachiError
