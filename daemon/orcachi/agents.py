@@ -122,12 +122,15 @@ def pick_focus(agents: list[Agent] | tuple[Agent, ...], now_ms: int, recent_minu
     return max(recent, key=lambda a: a.updated_at, default=None)
 
 
-def agent_mood(agents: list[Agent] | tuple[Agent, ...], celebrating: bool) -> str | None:
-    if any(a.state in ATTENTION for a in agents):
+def agent_mood(focus: Agent | None, celebrating: bool) -> str | None:
+    """El mood sigue al chat en foco: otro chat que trabaja no pinta de trabajando a uno terminado."""
+    if focus is None:
+        return None
+    if focus.state in ATTENTION:
         return "waiting"
     if celebrating:
         return "celebrating"
-    if any(a.state == "working" for a in agents):
+    if focus.state == "working":
         return "working"
     return None
 
@@ -163,7 +166,7 @@ class AgentWatcher:
         self._agents: tuple[Agent, ...] = ()
         self._fetched_at: float | None = None
         self._working: set[tuple[str, str]] = set()
-        self._celebrate_until = 0.0
+        self._celebrate_until: dict[tuple[str, str], float] = {}
         self._warned: dict[str, str] = {}
         self._selected: tuple[str, str] | None = None
         self._selected_at = 0.0
@@ -182,7 +185,7 @@ class AgentWatcher:
             agents=agents,
             sessions=order_sessions(agents),
             focus=focus,
-            mood=agent_mood(agents, celebrating=now < self._celebrate_until),
+            mood=agent_mood(focus, celebrating=focus is not None and now < self._celebrate_until.get(focus.key, 0.0)),
             counts=count_states(agents),
         )
 
@@ -272,8 +275,10 @@ class AgentWatcher:
         working_now = {(a.host, a.session_id) for a in agents if a.state == "working"}
         finished = {(a.host, a.session_id) for a in agents if a.state == "done"} & self._working
         fresh = self._fetched_at is not None and now - self._fetched_at <= MAX_GAP_FOR_CELEBRATION_S
-        if finished and fresh:
-            self._celebrate_until = now + CELEBRATE_S
+        if fresh:
+            for key in finished:
+                self._celebrate_until[key] = now + CELEBRATE_S
+        self._celebrate_until = {k: t for k, t in self._celebrate_until.items() if t > now}
         self._working = working_now
         self._agents = agents
         self._fetched_at = now

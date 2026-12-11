@@ -61,8 +61,8 @@ async def main(seconds: float) -> int:
             print(f"[{elapsed:6.1f}s] (sesión cerrada) {sid[:8]}", flush=True)
             known.pop(sid)
 
-        mood = agent_mood(agents, celebrating=False) or "idle"
         focus = pick_focus(agents, int(time.time() * 1000), 30)
+        mood = agent_mood(focus, celebrating=False) or "idle"
         summary = (mood, focus.project if focus else None, focus.title if focus else None)
         if summary != last_summary:
             print(f"          -> el reloj mostraría: mood={mood}  chat={summary[1]} / {summary[2]}", flush=True)

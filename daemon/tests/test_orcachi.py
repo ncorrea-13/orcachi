@@ -541,12 +541,12 @@ class AgentLogicTests(unittest.TestCase):
         self.assertIsNone(pick_focus(done_only, now + 31 * 60_000, 30), "un chat viejo no se muestra")
 
     def test_mood_priority(self) -> None:
-        w = parse_agents(listing(row("a", "working")), "l")
-        wait = parse_agents(listing(row("a", "working"), row("b", "waiting")), "l")
-        self.assertEqual(agent_mood(w, False), "working")
-        self.assertEqual(agent_mood(w, True), "celebrating")
+        work, wait, done = (parse_agents(listing(row("a", st)), "l")[0] for st in ("working", "waiting", "done"))
+        self.assertEqual(agent_mood(work, False), "working")
+        self.assertEqual(agent_mood(work, True), "celebrating")
         self.assertEqual(agent_mood(wait, True), "waiting")
-        self.assertIsNone(agent_mood([], False))
+        self.assertIsNone(agent_mood(done, False))
+        self.assertIsNone(agent_mood(None, False))
 
 
 class FakeClock:
@@ -602,6 +602,16 @@ class AgentWatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await w.snapshot()).mood, "celebrating")
         self.clock.now += 3
         self.assertIsNone((await w.snapshot()).mood, "la celebración dura unos segundos")
+
+    async def test_mood_follows_the_selected_chat_not_the_busiest_one(self) -> None:
+        w = self.watcher()
+        self.answer("local", row("busy", "working"), row("quiet", "done"))
+        await w.snapshot()
+        self.assertEqual((await w.snapshot()).mood, "working")
+        w.select("quiet")
+        snap = await w.snapshot()
+        self.assertEqual(snap.focus.session_id, "quiet")
+        self.assertIsNone(snap.mood, "el chat elegido ya terminó: la cara no trabaja")
 
     async def test_no_celebration_after_a_long_gap(self) -> None:
         w = self.watcher()
