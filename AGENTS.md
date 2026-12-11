@@ -1,89 +1,97 @@
 # AGENTS.md - orcachi
 
-## Qué es
+## What it is
 
-Un reloj (Galaxy Watch5 Pro) sobre el escritorio que sirve de micrófono y botón de dictado para Orca, con una cara animada (Orquita) que refleja el estado de los agentes. Dos piezas:
+A watch (Galaxy Watch5 Pro) on the desk that works as a microphone and dictation button for Orca, with an animated face (Orquita) that shows agent state. Two parts:
 
-- `daemon/`: Python 3.11+ con aiohttp. Corre en la notebook, recibe el audio del reloj, lo reproduce en un micrófono virtual de PipeWire y habla con Orca.
-- `wear-app/`: Kotlin y Jetpack Compose para Wear OS. Captura el micrófono, dibuja la cara y manda gestos.
+- `daemon/`: Python 3.11+ with aiohttp. Runs on the notebook, receives the watch audio, plays it into a virtual PipeWire microphone and talks to Orca.
+- `wear-app/`: Kotlin and Jetpack Compose for Wear OS. Captures the microphone, draws the face and sends gestures.
 
-Contexto, decisiones y mediciones: `docs/PLAN.md` (en español). Uso e instalación: `README.md` (con copia en español en `README.es.md`).
+Context, decisions and measurements: `docs/PLAN.md` (Spanish). Usage and install: `README.md` (Spanish copy in `README.es.md`). Face reference art: `docs/estados.svg`. App icon: `docs/icon.svg`.
 
-## Reglas de trabajo
+## Working rules
 
-1. **Probá en el reloj real antes de dar algo por hecho.** Las capturas (`adb exec-out screencap`), el log del demonio y `adb logcat` son la prueba. "Compila" y "pasan los tests" no alcanzan para la app.
-2. **Un cambio, un commit.** Conventional Commits en inglés, en pasado y con scope (`feat(daemon): added ...`). Sin atribución de IA. Validá antes de commitear.
-3. **Nada personal en el repo.** Las IPs, el serial de adb y el token viven solo en `.env` (fuera de git). Los ejemplos usan los placeholders de `.env.example` (`100.64.0.1`, `192.168.1.50`).
-4. **Toda la configuración va por `ORCACHI_*`.** Una variable nueva se agrega en `config.py`, en `.env.example` y en la tabla de ambos READMEs.
-5. **Los dos READMEs cambian juntos** (inglés y español), con el mismo contenido. Estilo: voz activa, sin adverbios, sin guiones largos.
-6. **Si el código y `docs/PLAN.md` no coinciden, manda el código.** Corregí el plan o agregá una nota al final con fecha.
-7. **Comentarios del código y mensajes de log en español**, como el resto del repo. La UI del reloj va en inglés.
+1. **Test on the real watch before calling anything done.** Screenshots (`adb exec-out screencap`), the daemon log and `adb logcat` are the proof. "It compiles" and "tests pass" do not cover the app.
+2. **One change, one commit.** Conventional Commits in English, past tense, with scope (`feat(daemon): added ...`). No AI attribution. Validate before committing.
+3. **Nothing personal in the repo.** IPs, the adb serial and the token live only in `.env` (git-ignored). Examples use the `.env.example` placeholders (`100.64.0.1`, `192.168.1.50`).
+4. **All configuration goes through `ORCACHI_*`.** A new variable goes in `config.py`, `.env.example` and the table of both READMEs.
+5. **Both READMEs change together** (English and Spanish), same content. Style: active voice, no adverbs, no long dashes.
+6. **If the code and `docs/PLAN.md` disagree, the code wins.** Fix the plan or append a dated note.
+7. **Code comments and log messages are in Spanish**, like the rest of the repo. The watch UI is in English. This file is in English on purpose, to save tokens.
 
-## Cómo se corre
-
-```bash
-cd daemon && /usr/bin/python3 -m unittest discover -s tests -t . -v   # 67 tests, sin red ni Orca real
-daemon/run.sh --check                                                  # muestra la config efectiva y qué falta
-daemon/run.sh                                                          # corre el demonio
-wear-app/build.sh && wear-app/install.sh                               # APK en Podman, instalación por adb
-```
-
-- El demonio usa el Python del sistema (`/usr/bin/python3`), que tiene aiohttp. No hay venv.
-- Un solo demonio por sesión (candado en `/run/user/1000/orcachi.lock`). Arranca solo desde `~/.config/sway/startup`, con el log en `~/.cache/orcachi/daemon.log`.
-- Para reiniciarlo: `kill` y esperar a que cierre antes de lanzar otro. A veces un `SIGTERM` tarda más de 12 s y hay que usar `kill -9`.
-- La build usa Podman: necesita `nft` en el PATH (`export PATH=$PATH:/usr/sbin:/sbin`). Tarda entre 2 y 3,5 minutos.
-
-## Herramientas de prueba (`tools/`)
-
-- `fake_orca_cli.py`: simula la CLI de Orca. Se usa con `ORCACHI_ORCA_CLI` y `FAKE_AGENTS_FILE` (lista de agentes en JSON, se relee en cada consulta).
-- `fake_watch.py`: reloj simulado que manda audio PCM a `/audio`.
-- `watch_agents.py`: graba las transiciones de estado de los agentes tal como las ve el demonio. `ORCACHI_ORCA_ENVIRONMENTS=vm` suma los entornos.
-- `net-check.sh`: verifica la ruta de red del reloj.
-
-Pruebas por adb en el reloj:
+## Run
 
 ```bash
-adb -s $ORCACHI_ADB_SERIAL shell input motionevent DOWN 225 225; sleep 1.2; adb ... motionevent UP 225 225   # pulsación larga: modo micrófono
-adb ... shell input tap 225 225                                                                                # toque: dictado, o apaga el micrófono
-adb ... shell am broadcast -n com.orcachi.orquita/.ConfigReceiver -a com.orcachi.CONFIG --es mood waiting      # fuerza una cara (solo build debug)
+cd daemon && /usr/bin/python3 -m unittest discover -s tests -t . -v   # 67 tests, no network, no real Orca
+daemon/run.sh --check                                                  # effective config and what is missing
+daemon/run.sh                                                          # run the daemon
+wear-app/build.sh && wear-app/install.sh                               # APK built in Podman, installed over adb
 ```
 
-`input swipe` con la misma coordenada simula una pulsación, pero el primer gesto tras despertar el reloj a veces se pierde: verificá con una captura.
+- The daemon uses the system Python (`/usr/bin/python3`), which has aiohttp. There is no venv. The declared floor is `aiohttp>=3.9` because the system package is older than PyPI; CI tests against the latest.
+- One daemon per session (lock at `/run/user/1000/orcachi.lock`). Sway starts it from `~/.config/sway/startup`, log in `~/.cache/orcachi/daemon.log`.
+- To restart it: `kill`, wait for it to exit, then launch. A `SIGTERM` sometimes takes over 12 s and needs `kill -9`.
+- The build uses Podman and needs `nft` on the PATH (`export PATH=$PATH:/usr/sbin:/sbin`). It takes 2 to 6 minutes.
+- Gradle comes from the wrapper in `wear-app/` (version and SHA-256 pinned). The container keeps it in the `orcachi_gradle-cache` volume.
 
-## Arquitectura en una pasada
+## CI and releases
 
-- **Audio:** el reloj manda PCM s16le a 16 kHz por WebSocket (`/audio`). El demonio lo reproduce con `pw-cat` en `watch_sink`, y Orca lee `watch_mic`. El colchón de `pw-cat` (`ORCACHI_AUDIO_LATENCY_MS`, 250) absorbe las ráfagas del Wi-Fi del reloj. Con menos suena a estática.
-- **Dos modos en `/audio`:** dictado (dispara el atajo de Orca al empezar y al parar) y micrófono (`"mode":"mic"` en el hello: solo transmite, no toca Orca).
-- **Estado:** el reloj abre `/events` (WebSocket) y recibe el cuerpo de `/status` al conectar y cuando cambia. Si el canal cae, reconecta.
-- **Agentes:** `agents.py` consulta `orca-ide agent list --json` por entorno (`local` y los de `ORCACHI_ORCA_ENVIRONMENTS`). Cada entorno se refresca de fondo por separado, y `/status` espera como máximo 1,5 s. Una VM lenta no debe frenar la respuesta.
-- **Mood por chat:** la cara toma su estado del chat en foco (el elegido en el reloj, o el que decide `pick_focus`), no del conjunto.
-- **Cambio de chat:** `POST /focus` hace `terminal switch` en Orca (unos 2,5 s propios de Orca). Solo anda para agentes que corren en una terminal.
-- **Red:** el reloj llega por Tailscale con TailSocks (SOCKS5 en `127.0.0.1:48115` del reloj) o por LAN. El demonio escucha solo en las IPs de las interfaces elegidas, con token y lista de orígenes.
+- `.github/workflows/ci.yml`: on push to `main` and on pull requests, daemon tests (Python 3.11 and 3.13) and a debug APK build.
+- `.github/workflows/release.yml`: pushing a `v*` tag tests, builds the APK (`versionName` from the tag, `versionCode` from the run number) and publishes a GitHub release with the APK. The release APK carries no token or hosts: the user configures it over adb (`ConfigReceiver`). It is signed with a throwaway CI debug key, so it cannot update a locally built APK.
+- `.github/dependabot.yml`: weekly, grouped by block. Gradle: `androidx`, `kotlin`, `android-build`, `networking`. pip: one `python` group. Actions: one `actions` group.
+- Gradle versions live in `wear-app/build.gradle` (plugins), `wear-app/app/build.gradle.kts` (libraries) and `wear-app/gradle/wrapper/gradle-wrapper.properties`.
+
+## Test tools (`tools/`)
+
+- `fake_orca_cli.py`: simulates the Orca CLI. Use with `ORCACHI_ORCA_CLI` and `FAKE_AGENTS_FILE` (JSON list of agents, re-read on every query).
+- `fake_watch.py`: simulated watch that sends PCM audio to `/audio`.
+- `watch_agents.py`: records agent state transitions as the daemon sees them. `ORCACHI_ORCA_ENVIRONMENTS=vm` adds environments.
+- `net-check.sh`: checks the watch network path.
+
+Driving the real watch over adb:
+
+```bash
+adb -s $ORCACHI_ADB_SERIAL shell input motionevent DOWN 225 225; sleep 1.2; adb ... motionevent UP 225 225   # long press: microphone mode
+adb ... shell input tap 225 225                                                                                # tap: dictation, or turns the microphone off
+adb ... shell am broadcast -n com.orcachi.orquita/.ConfigReceiver -a com.orcachi.CONFIG --es mood waiting      # force a face (debug build only)
+```
+
+The first gesture after waking the watch is sometimes lost: confirm with a screenshot or `pgrep pw-cat`.
+
+## Architecture in brief
+
+- **Audio:** the watch sends s16le PCM at 16 kHz over a WebSocket (`/audio`). The daemon plays it with `pw-cat` into `watch_sink`, and Orca reads `watch_mic`. The `pw-cat` buffer (`ORCACHI_AUDIO_LATENCY_MS`, 250) absorbs the watch Wi-Fi bursts. A smaller buffer sounds like static.
+- **Two modes on `/audio`:** dictation (presses Orca's shortcut at start and stop) and microphone (`"mode":"mic"` in the hello: streams only, never touches Orca).
+- **State:** the watch opens `/events` (WebSocket) and gets the `/status` body on connect and whenever it changes. It reconnects if the channel drops.
+- **Agents:** `agents.py` queries `orca-ide agent list --json` per environment (`local` plus `ORCACHI_ORCA_ENVIRONMENTS`). Each environment refreshes in the background on its own, and `/status` waits at most 1.5 s. A slow VM must not stall the response.
+- **Mood per chat:** the face takes its mood from the focused chat (the one picked on the watch, else `pick_focus`), not from all agents together.
+- **Chat switch:** `POST /focus` runs `terminal switch` in Orca (about 2.5 s, all of it Orca). It only works for agents in a terminal tab.
+- **Network:** the watch reaches the daemon over Tailscale through TailSocks (SOCKS5 on the watch at `127.0.0.1:48115`) or over LAN. The daemon listens only on the chosen interface IPs, with a token and a source allowlist.
+- **Gestures:** tap = dictation, long press (0.45 s) = microphone mode, drag around the ring or two-finger swipe = switch chat. No bezel, on purpose.
 
 ## Gotchas
 
-- **No hay `grep`:** usá `rg`.
-- **`terminal list` y `terminal switch` de la CLI de Orca son lentos** (0,7 a 2,5 s). El demonio reutiliza la lista de terminales 60 s.
-- **Orca no informa qué pestaña está activa.** "Chat enfocado" significa el elegido desde el reloj.
-- **El reloj no usa el bisel** a propósito (se está dañando). Los gestos son el arrastre por el aro y los dos dedos.
-- **El reloj está limpiado:** hay 53 paquetes deshabilitados con `pm disable-user`. El estado previo y los scripts de reversa están en `~/Projects/things/dotfiles/local/android-debloat/watch5pro-orcachi/` (fuera de este repo). No deshabilites Play Services, `wearable.app`, sysui, red ni TailSocks.
-- **zsh:** `$var:name` es un modificador, usá `${var}:name`. Una variable con espacios (`A="adb -s X"`) no se expande como comando: usá una función.
-- **`pkill -f` puede matar tu propio comando.** Buscá el PID con `ps -eo pid,args | awk` y matalo por número.
-- **Pruebas de audio:** `pw-record` contra `watch_mic` no se puede medir sin voz real; un tono por los parlantes no llega al reloj.
-- **El 6768 de Orca** (`orca-ide`) escucha en `0.0.0.0`. El `ufw` de la notebook deja entrar solo `tailscale0` y `docker0`.
+- **No `grep`:** use `rg`.
+- **Orca CLI `terminal list` and `terminal switch` are slow** (0.7 to 2.5 s). The daemon reuses the terminal list for 60 s.
+- **Orca does not report the active tab.** "Focused chat" means the one picked on the watch.
+- **The watch is stripped down:** 53 packages are disabled with `pm disable-user`. The previous state and the revert scripts are in `~/Projects/things/dotfiles/local/android-debloat/watch5pro-orcachi/` (outside this repo). Do not disable Play Services, `wearable.app`, sysui, networking or TailSocks.
+- **zsh:** `$var:name` is a modifier, use `${var}:name`. A variable holding a command with spaces (`A="adb -s X"`) does not expand as a command: use a function.
+- **`pkill -f` can kill your own command.** Find the PID with `ps -eo pid,args | awk` and kill by number.
+- **Audio tests:** you cannot measure `watch_mic` quality without real voice. A tone from the speakers does not reach the watch.
+- **Orca's port 6768** (`orca-ide`) listens on `0.0.0.0`. The notebook `ufw` allows only `tailscale0` and `docker0`.
 
-## Qué no hacer
+## Do not
 
-- No pongas el demonio en `0.0.0.0` ni aceptes acciones fuera de la lista (`/action` solo atiende las configuradas).
-- No mandes `Escape` a Orca fuera de un dictado: en una terminal interrumpe al agente.
-- No agregues polling en el reloj: el estado llega por `/events`.
-- No toques `.env` ni lo muestres. Tiene el token.
-- No pushees ni publiques sin que el usuario lo pida. El repo no tiene remoto.
+- Bind the daemon to `0.0.0.0` or accept actions outside the allowlist (`/action` serves only the configured ones).
+- Send `Escape` to Orca outside a dictation: in a terminal it interrupts the agent.
+- Add polling on the watch: state arrives through `/events`.
+- Touch or print `.env`. It holds the token.
+- Push or publish without being asked. The repo has no remote.
 
-## Pendiente
+## Open items
 
-- Probar Claude Code y Codex reales (solo se verificó OpenCode).
-- Evento de permiso de OpenCode (`PermissionRequest`): se probó la pregunta, no el permiso.
-- Arranque con Sway sin probar con un reinicio de sesión real.
-- Comprobar con voz real que las interferencias del micrófono ya no se oyen.
-- Publicar el repo.
+- Real Claude Code and Codex runs (only OpenCode is verified).
+- OpenCode permission event (`PermissionRequest`): the question tool was tested, the permission prompt was not.
+- Sway autostart has not been tested with a real session restart.
+- Confirm with real voice that the microphone interference is gone.
+- Publish the repo.
