@@ -38,6 +38,7 @@ AUDIO = web.AppKey("audio", Audio)
 DICTATION = web.AppKey("dictation", Dictation)
 THROTTLE = web.AppKey("throttle", "Throttle")
 AGENTS = web.AppKey("agents", AgentWatcher)
+BACKGROUND = web.AppKey("background", set)
 THROTTLE_FOCUS = web.AppKey("throttle_focus", "Throttle")
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -240,6 +241,29 @@ def _valid_hello(raw: str) -> bool:
     )
 
 
+async def _close_audio_session(
+    ws: web.WebSocketResponse,
+    stream: WatchStream,
+    dictation: Dictation,
+    starter: asyncio.Task[bool] | None,
+    mic: bool,
+    arrivals: ArrivalStats,
+) -> None:
+    """Cierra una sesión de audio: corta el arranque pendiente, el dictado de Orca y el audio, en ese orden."""
+    if starter is not None and not starter.done():
+        starter.cancel()
+    if starter is not None:
+        await asyncio.gather(starter, return_exceptions=True)
+    if not mic:
+        try:
+            await dictation.stop()
+        except OrcachiError as exc:
+            log.warning("no pude cortar el dictado al cerrar la sesión: %s", exc)
+    await stream.stop()
+    arrivals.report()
+    await ws.close()
+
+
 async def audio_ws(request: web.Request) -> web.StreamResponse:
     """Una sesión = un dictado: hello, frames PCM, `stop`, `state idle` y cierre (PLAN §7.2).
 
@@ -309,18 +333,12 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
         if not (starter is not None and starter.done() and starter.result() is False):
             await _send(ws, type="error", code=exc.code, detail=exc.detail)
     finally:
-        if starter is not None and not starter.done():
-            starter.cancel()
-        if starter is not None:
-            await asyncio.gather(starter, return_exceptions=True)
-        if not mic:
-            try:
-                await dictation.stop()
-            except OrcachiError as exc:
-                log.warning("no pude cortar el dictado al cerrar la sesión: %s", exc)
-        await stream.stop()
-        arrivals.report()
-        await ws.close()
+        # aiohttp cancela el handler cuando el reloj se desconecta, justo mientras corre esto. Si la limpieza se
+        # cortara a la mitad, Orca quedaría grabando: por eso corre en su propia tarea, protegida de la cancelación.
+        cleanup = asyncio.ensure_future(_close_audio_session(ws, stream, dictation, starter, mic, arrivals))
+        request.app[BACKGROUND].add(cleanup)
+        cleanup.add_done_callback(request.app[BACKGROUND].discard)
+        await asyncio.shield(cleanup)
     return ws
 
 
@@ -380,6 +398,7 @@ def build_app(
     app = web.Application(middlewares=[errors_mw, access_mw])
     app[CFG], app[ORCA], app[AUDIO], app[DICTATION] = cfg, orca, audio, dictation
     app[AGENTS] = agents or AgentWatcher(cfg)
+    app[BACKGROUND] = set()
     app[THROTTLE] = Throttle(ACTION_MIN_INTERVAL_S)
     app[THROTTLE_FOCUS] = Throttle(FOCUS_MIN_INTERVAL_S)
     app.router.add_post("/toggle", toggle)
