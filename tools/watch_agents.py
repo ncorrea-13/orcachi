@@ -4,6 +4,7 @@
 Sirve para comprobar qué estados informa un agente real (por ejemplo OpenCode) mientras lo usás:
 
   tools/watch_agents.py 120          # observa 120 s (por defecto 90)
+  ORCACHI_ORCA_ENVIRONMENTS=vm tools/watch_agents.py   # y también los agentes de ese entorno
 
 Imprime una línea por cada transición de una sesión, con el mood y el chat en foco que resultarían.
 Usa la CLI de ORCACHI_ORCA_CLI (por defecto `orca-ide`), así que también anda con tools/fake_orca_cli.py.
@@ -21,6 +22,7 @@ from orcachi.sysutil import run  # noqa: E402
 
 POLL_S = 0.6
 CLI = os.environ.get("ORCACHI_ORCA_CLI", "orca-ide")
+ENVIRONMENTS = [e.strip() for e in os.environ.get("ORCACHI_ORCA_ENVIRONMENTS", "").split(",") if e.strip()]
 
 
 async def main(seconds: float) -> int:
@@ -34,19 +36,20 @@ async def main(seconds: float) -> int:
     print(f"observando {seconds:.0f} s con `{CLI} agent list --json` (cada {POLL_S} s)\n", flush=True)
 
     while time.monotonic() - started < seconds:
-        rc, out, err = await run(CLI, "agent", "list", "--json", timeout=8)
         polls += 1
-        if rc != 0:
-            failures += 1
-            if failures == 1:
-                print(f"[{time.monotonic() - started:6.1f}s] la CLI falló: {(err or out).strip()[:100]}", flush=True)
-            await asyncio.sleep(POLL_S)
-            continue
-        try:
-            agents = parse_agents(json.loads(out), "local")
-        except ValueError:
-            await asyncio.sleep(POLL_S)
-            continue
+        agents = []
+        for host in ["local", *ENVIRONMENTS]:
+            extra = [] if host == "local" else ["--environment", host]
+            rc, out, err = await run(CLI, "agent", "list", "--json", *extra, timeout=8)
+            if rc != 0:
+                failures += 1
+                if failures == 1:
+                    print(f"[{time.monotonic() - started:6.1f}s] la CLI falló ({host}): {(err or out).strip()[:100]}", flush=True)
+                continue
+            try:
+                agents += parse_agents(json.loads(out), host)
+            except ValueError:
+                continue
         elapsed = time.monotonic() - started
 
         current = {a.session_id: a for a in agents}
