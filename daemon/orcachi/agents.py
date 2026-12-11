@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .config import Config
+from .errors import OrcachiError
 from .sysutil import run
 
 log = logging.getLogger("orcachi.agents")
@@ -20,6 +21,10 @@ CELEBRATE_S = 4.0
 MAX_GAP_FOR_CELEBRATION_S = 60.0
 LOCAL_TIMEOUT_S = 6.0
 REMOTE_TIMEOUT_S = 8.0
+SWITCH_TIMEOUT_S = 10.0
+# Lo que se elige desde el reloj manda sobre la elección automática durante este tiempo.
+SELECTION_TTL_S = 300.0
+MAIN_WORKSPACES = ("main", "master")
 
 Runner = Callable[..., Awaitable[tuple[int, str, str]]]
 
@@ -34,10 +39,31 @@ class Agent:
     title: str | None
     updated_at: int
     host: str
+    kind: str = "terminal"
+    pane_key: str | None = None
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.host, self.session_id)
+
+    @property
+    def project(self) -> str | None:
+        """Proyecto y, si no es el principal, el worktree: `repo` o `repo/workspace`."""
+        if not self.repo:
+            return None
+        if not self.workspace or self.workspace in MAIN_WORKSPACES:
+            return self.repo
+        return f"{self.repo}/{self.workspace}"
+
+    def session(self) -> dict[str, Any]:
+        """Fila de la lista de sesiones del reloj."""
+        return {"id": self.session_id, "project": self.project, "title": self.title, "state": self.state, "agent": self.agent}
 
     def public(self) -> dict[str, Any]:
         """Lo que se le muestra al reloj: sin el último mensaje del agente."""
         return {
+            "id": self.session_id,
+            "project": self.project,
             "repo": self.repo,
             "workspace": self.workspace,
             "title": self.title,
@@ -50,6 +76,7 @@ class Agent:
 @dataclass(frozen=True)
 class Snapshot:
     agents: tuple[Agent, ...] = ()
+    sessions: tuple[Agent, ...] = ()
     focus: Agent | None = None
     mood: str | None = None
     counts: dict[str, int] = field(default_factory=lambda: {"working": 0, "attention": 0, "done": 0})
@@ -75,6 +102,8 @@ def parse_agents(payload: Any, host: str) -> list[Agent]:
                 title=row.get("title"),
                 updated_at=int(row.get("updatedAt") or 0),
                 host=host,
+                kind=str(row.get("kind") or "terminal"),
+                pane_key=row.get("paneKey"),
             )
         )
     return agents
@@ -101,6 +130,11 @@ def agent_mood(agents: list[Agent] | tuple[Agent, ...], celebrating: bool) -> st
     if any(a.state == "working" for a in agents):
         return "working"
     return None
+
+
+def order_sessions(agents: list[Agent] | tuple[Agent, ...]) -> tuple[Agent, ...]:
+    """Orden estable (no cambia cuando un agente actualiza su estado), para recorrerlos con el bisel."""
+    return tuple(sorted(agents, key=lambda a: (a.repo or "", a.workspace or "", a.host, a.session_id)))
 
 
 def count_states(agents: list[Agent] | tuple[Agent, ...]) -> dict[str, int]:
@@ -131,6 +165,8 @@ class AgentWatcher:
         self._working: set[tuple[str, str]] = set()
         self._celebrate_until = 0.0
         self._warned: dict[str, str] = {}
+        self._selected: tuple[str, str] | None = None
+        self._selected_at = 0.0
 
     @property
     def enabled(self) -> bool:
@@ -139,13 +175,51 @@ class AgentWatcher:
     def _snapshot(self) -> Snapshot:
         now = self._clock()
         agents = self._agents
-        focus = pick_focus(agents, int(self._wall() * 1000), self.cfg.agents_recent_minutes)
+        focus = self._selected_agent(now) or pick_focus(
+            agents, int(self._wall() * 1000), self.cfg.agents_recent_minutes
+        )
         return Snapshot(
             agents=agents,
+            sessions=order_sessions(agents),
             focus=focus,
             mood=agent_mood(agents, celebrating=now < self._celebrate_until),
             counts=count_states(agents),
         )
+
+    def _selected_agent(self, now: float) -> Agent | None:
+        if self._selected is None or now - self._selected_at > SELECTION_TTL_S:
+            return None
+        return next((a for a in self._agents if a.key == self._selected), None)
+
+    def select(self, session_id: str) -> Agent:
+        """Fija el chat en foco. Lanza `session_not_found` si ya no está en la última consulta."""
+        agent = next((a for a in self._agents if a.session_id == session_id), None)
+        if agent is None:
+            raise OrcachiError("session_not_found", 404, "esa sesión ya no está en Orca")
+        self._selected = agent.key
+        self._selected_at = self._clock()
+        return agent
+
+    async def switch(self, agent: Agent) -> None:
+        """Pide a Orca que muestre la pestaña del agente: `agent.paneKey` es `tabId:leafId` de una terminal."""
+        if agent.kind != "terminal" or not agent.pane_key:
+            raise OrcachiError("switch_unsupported", 422, f"no sé enfocar un agente de tipo {agent.kind}")
+        env = [] if agent.host == "local" else ["--environment", agent.host]
+        rc, out, err = await self._run(self.cfg.orca_cli, "terminal", "list", "--json", *env, timeout=LOCAL_TIMEOUT_S)
+        if rc != 0:
+            raise OrcachiError("switch_failed", 502, (err.strip() or f"terminal list rc={rc}")[:120])
+        try:
+            terminals = json.loads(out)["result"]["terminals"]
+        except (ValueError, KeyError, TypeError):
+            raise OrcachiError("switch_failed", 502, "respuesta ilegible de terminal list") from None
+        handle = next((t.get("handle") for t in terminals if f"{t.get('tabId')}:{t.get('leafId')}" == agent.pane_key), None)
+        if not handle:
+            raise OrcachiError("session_not_found", 404, "la terminal de ese agente ya no está abierta")
+        rc, _, err = await self._run(
+            self.cfg.orca_cli, "terminal", "switch", "--terminal", handle, *env, timeout=SWITCH_TIMEOUT_S
+        )
+        if rc != 0:
+            raise OrcachiError("switch_failed", 502, (err.strip() or f"terminal switch rc={rc}")[:120])
 
     async def snapshot(self, active: bool = True) -> Snapshot:
         """`active` es falso con Orca cerrado o la sesión bloqueada: no se gasta una consulta."""

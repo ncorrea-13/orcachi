@@ -21,6 +21,7 @@ from .sysutil import iface_ipv4
 log = logging.getLogger("orcachi.server")
 
 ACTION_MIN_INTERVAL_S = 0.15
+FOCUS_MIN_INTERVAL_S = 0.3
 HELLO_TIMEOUT_S = 5.0
 MAX_FRAME_BYTES = 1 << 16
 REBIND_EVERY_S = 5.0
@@ -31,6 +32,7 @@ AUDIO = web.AppKey("audio", Audio)
 DICTATION = web.AppKey("dictation", Dictation)
 THROTTLE = web.AppKey("throttle", "Throttle")
 AGENTS = web.AppKey("agents", AgentWatcher)
+THROTTLE_FOCUS = web.AppKey("throttle_focus", "Throttle")
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
@@ -120,6 +122,29 @@ async def start(request: web.Request) -> web.Response:
 async def stop(request: web.Request) -> web.Response:
     await request.app[DICTATION].stop()
     return ok(request)
+
+
+async def focus(request: web.Request) -> web.Response:
+    """El reloj eligió otro chat: se fija como foco y Orca muestra su pestaña."""
+    try:
+        body = await request.json()
+        session = body["session"]
+    except (ValueError, KeyError, TypeError):
+        raise OrcachiError("bad_request", 400, 'se espera {"session": "<id>"}')
+    if not isinstance(session, str):
+        raise OrcachiError("bad_request", 400, "session debe ser un texto")
+    if not request.app[THROTTLE_FOCUS].allow():
+        raise OrcachiError("rate_limited", 429)
+    orca = request.app[ORCA]
+    if not await orca.is_running():
+        raise OrcachiError("orca_closed", 409, "Orca no está abierto")
+    if await orca.is_locked():
+        raise OrcachiError("screen_locked", 409, "La notebook está bloqueada")
+    watcher = request.app[AGENTS]
+    await watcher.snapshot(active=True)
+    agent = watcher.select(session)
+    await watcher.switch(agent)
+    return ok(request, focus=agent.public())
 
 
 async def cancel(request: web.Request) -> web.Response:
@@ -264,6 +289,7 @@ async def status(request: web.Request) -> web.Response:
         screen_locked=locked,
         mood=mood,
         focus=snap.focus.public() if snap.focus else None,
+        sessions=[a.session() for a in snap.sessions],
         agents=snap.counts,
     )
 
@@ -275,10 +301,12 @@ def build_app(
     app[CFG], app[ORCA], app[AUDIO], app[DICTATION] = cfg, orca, audio, dictation
     app[AGENTS] = agents or AgentWatcher(cfg)
     app[THROTTLE] = Throttle(ACTION_MIN_INTERVAL_S)
+    app[THROTTLE_FOCUS] = Throttle(FOCUS_MIN_INTERVAL_S)
     app.router.add_post("/toggle", toggle)
     app.router.add_post("/start", start)
     app.router.add_post("/stop", stop)
     app.router.add_post("/cancel", cancel)
+    app.router.add_post("/focus", focus)
     app.router.add_post("/action", action)
     app.router.add_get("/status", status)
     app.router.add_get("/audio", audio_ws)

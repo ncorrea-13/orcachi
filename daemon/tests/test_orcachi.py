@@ -5,7 +5,7 @@ import unittest
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
-from orcachi.agents import AgentWatcher, Snapshot, agent_mood, parse_agents, pick_focus
+from orcachi.agents import AgentWatcher, Snapshot, agent_mood, order_sessions, parse_agents, pick_focus
 from orcachi.audio import WatchStream, match_capture, pick_sink_input
 from orcachi.config import Config, ConfigError, Shortcut
 from orcachi.orca import has_window, wtype_args
@@ -646,6 +646,148 @@ class StatusAgentsTests(ApiBase):
         async with TestClient(TestServer(app)) as client:
             body = await (await client.get("/status", headers=self.auth)).json()
         self.assertEqual(body["mood"], "listening")
+
+
+def routed_runner(rows: list[dict], terminals: list[dict] | None = None, calls: list | None = None, switch_rc: int = 0):
+    """Una CLI de Orca falsa que distingue agent list, terminal list y terminal switch."""
+
+    async def runner(*argv: str, timeout: float = 5.0):
+        if calls is not None:
+            calls.append(argv)
+        if argv[1:3] == ("agent", "list"):
+            return 0, json.dumps(listing(*rows)), ""
+        if argv[1:3] == ("terminal", "list"):
+            return 0, json.dumps({"ok": True, "result": {"terminals": terminals or []}}), ""
+        if argv[1:3] == ("terminal", "switch"):
+            return switch_rc, "{}", "" if switch_rc == 0 else "no se pudo"
+        return 1, "", "comando desconocido"
+
+    return runner
+
+
+def terminal(tab: str, leaf: str, handle: str) -> dict:
+    return {"tabId": tab, "leafId": leaf, "handle": handle}
+
+
+class SessionTests(unittest.IsolatedAsyncioTestCase):
+    def test_order_is_stable_when_states_change(self) -> None:
+        a = parse_agents(listing(row("2", "working", repo="b"), row("1", "done", repo="a"), row("3", "waiting", repo="b", workspace="dev")), "local")
+        before = [x.session_id for x in order_sessions(a)]
+        b = parse_agents(listing(row("2", "done", repo="b"), row("1", "waiting", repo="a"), row("3", "working", repo="b", workspace="dev")), "local")
+        self.assertEqual(before, [x.session_id for x in order_sessions(b)])
+        self.assertEqual(before, ["1", "3", "2"], "ordena por proyecto y luego worktree: dev antes que main")
+
+    def test_project_adds_the_worktree_unless_it_is_main(self) -> None:
+        agents = parse_agents(listing(row("a", "done", repo="r", workspace="dev"), row("b", "done", repo="r", workspace="main")), "local")
+        self.assertEqual([a.project for a in agents], ["r/dev", "r"])
+
+    async def test_selection_overrides_the_automatic_focus_and_expires(self) -> None:
+        clock = FakeClock()
+        rows = [row("a", "working", updated=900_000), row("b", "done", updated=800_000)]
+        w = AgentWatcher(load(), runner=routed_runner(rows), clock=clock, wall=lambda: 1_000.0)
+        self.assertEqual((await w.snapshot()).focus.session_id, "a")
+        w.select("b")
+        self.assertEqual((await w.snapshot()).focus.session_id, "b")
+        clock.now += 301
+        self.assertEqual((await w.snapshot()).focus.session_id, "a", "la elección vence y vuelve la automática")
+
+    async def test_selection_is_dropped_when_the_session_disappears(self) -> None:
+        clock = FakeClock()
+        calls: list = []
+        rows = [row("a", "working", updated=900_000), row("b", "done", updated=800_000)]
+        w = AgentWatcher(load(), runner=routed_runner(rows, calls=calls), clock=clock, wall=lambda: 1_000.0)
+        await w.snapshot()
+        w.select("b")
+        rows.pop(1)
+        clock.now += 9
+        self.assertEqual((await w.snapshot()).focus.session_id, "a")
+
+    async def test_select_unknown_session(self) -> None:
+        w = AgentWatcher(load(), runner=routed_runner([row("a", "done")]), clock=FakeClock(), wall=lambda: 1.0)
+        await w.snapshot()
+        from orcachi.errors import OrcachiError
+
+        with self.assertRaises(OrcachiError) as ctx:
+            w.select("nope")
+        self.assertEqual(ctx.exception.code, "session_not_found")
+
+    async def test_switch_maps_pane_key_to_the_terminal_handle(self) -> None:
+        calls: list = []
+        rows = [row("a", "done", paneKey="tab1:leaf1"), row("b", "done", paneKey="tab2:leaf2")]
+        terms = [terminal("tab1", "leaf1", "term_one"), terminal("tab2", "leaf2", "term_two")]
+        w = AgentWatcher(load(), runner=routed_runner(rows, terms, calls), clock=FakeClock(), wall=lambda: 1.0)
+        await w.snapshot()
+        await w.switch(w.select("b"))
+        switch = [c for c in calls if c[1:3] == ("terminal", "switch")]
+        self.assertEqual(switch[0][3:5], ("--terminal", "term_two"))
+
+    async def test_switch_failures_are_reported(self) -> None:
+        from orcachi.errors import OrcachiError
+
+        rows = [row("a", "done", paneKey="tab1:leaf1"), row("c", "done", kind="chat", paneKey="x:y")]
+        w = AgentWatcher(load(), runner=routed_runner(rows, []), clock=FakeClock(), wall=lambda: 1.0)
+        await w.snapshot()
+        with self.assertRaises(OrcachiError) as gone:
+            await w.switch(w.select("a"))
+        self.assertEqual(gone.exception.code, "session_not_found")
+        with self.assertRaises(OrcachiError) as unsupported:
+            await w.switch(w.select("c"))
+        self.assertEqual(unsupported.exception.code, "switch_unsupported")
+        failing = AgentWatcher(
+            load(), runner=routed_runner(rows[:1], [terminal("tab1", "leaf1", "t")], switch_rc=1),
+            clock=FakeClock(), wall=lambda: 1.0,
+        )
+        await failing.snapshot()
+        with self.assertRaises(OrcachiError) as failed:
+            await failing.switch(failing.select("a"))
+        self.assertEqual(failed.exception.code, "switch_failed")
+
+
+class FocusApiTests(ApiBase):
+    def build(self, rows, terms, calls=None):
+        watcher = AgentWatcher(self.cfg, runner=routed_runner(rows, terms, calls))
+        return build_app(self.cfg, self.orca, self.audio, self.dictation, watcher)  # type: ignore[arg-type]
+
+    async def test_focus_switches_and_status_follows(self) -> None:
+        calls: list = []
+        rows = [row("a", "working", repo="r1", paneKey="t1:l1"), row("b", "done", repo="r2", paneKey="t2:l2")]
+        terms = [terminal("t1", "l1", "h1"), terminal("t2", "l2", "h2")]
+        async with TestClient(TestServer(self.build(rows, terms, calls))) as client:
+            status = await (await client.get("/status", headers=self.auth)).json()
+            self.assertEqual([s["id"] for s in status["sessions"]], ["a", "b"])
+            self.assertEqual(status["focus"]["id"], "a")
+            resp = await client.post("/focus", headers=self.auth, json={"session": "b"})
+            self.assertEqual(resp.status, 200)
+            self.assertEqual((await resp.json())["focus"]["project"], "r2")
+            after = await (await client.get("/status", headers=self.auth)).json()
+            self.assertEqual(after["focus"]["id"], "b")
+        self.assertTrue(any(c[1:3] == ("terminal", "switch") and c[4] == "h2" for c in calls))
+
+    async def test_focus_errors(self) -> None:
+        rows = [row("a", "done", paneKey="t1:l1")]
+        terms = [terminal("t1", "l1", "h1")]
+        app = self.build(rows, terms)
+        from orcachi.server import THROTTLE_FOCUS
+
+        app[THROTTLE_FOCUS].interval = 0
+        async with TestClient(TestServer(app)) as client:
+            bad = await client.post("/focus", headers=self.auth, data="no es json")
+            self.assertEqual((await bad.json())["error"], "bad_request")
+            missing = await client.post("/focus", headers=self.auth, json={"session": "zzz"})
+            self.assertEqual(missing.status, 404)
+            self.assertEqual((await missing.json())["error"], "session_not_found")
+            self.orca.locked = True
+            locked = await client.post("/focus", headers=self.auth, json={"session": "a"})
+            self.assertEqual((await locked.json())["error"], "screen_locked")
+
+    async def test_focus_is_rate_limited(self) -> None:
+        rows = [row("a", "done", paneKey="t1:l1")]
+        terms = [terminal("t1", "l1", "h1")]
+        async with TestClient(TestServer(self.build(rows, terms))) as client:
+            first = await client.post("/focus", headers=self.auth, json={"session": "a"})
+            second = await client.post("/focus", headers=self.auth, json={"session": "a"})
+            self.assertEqual(first.status, 200)
+            self.assertEqual(second.status, 429)
 
 
 def _static_runner(payload: dict):
