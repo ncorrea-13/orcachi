@@ -8,6 +8,8 @@ services:
   apk:
     image: docker.io/reactnativecommunity/react-native-android:v21.1
     environment:
+      # El wrapper baja Gradle (con SHA-256 fijo) a este volumen, así no se repite en cada build.
+      GRADLE_USER_HOME: /opt/gradle-home/home
       # Solo lo que necesita el build, tomado de --env-file; el resto de .env no entra al contenedor.
       ORCACHI_TOKEN: ${ORCACHI_TOKEN:?definir ORCACHI_TOKEN en ../.env}
       ORCACHI_WATCH_HOSTS: ${ORCACHI_WATCH_HOSTS:?definir ORCACHI_WATCH_HOSTS en ../.env}
@@ -30,15 +32,8 @@ services:
         tar -C /src --exclude=./dist --exclude=./.gradle --exclude=./build --exclude=./app/build \
           -cf - . | tar -C /work -xf -
 
-        gradle_version=9.8.0
-        gradle=/opt/gradle-home/dists/gradle-$${gradle_version}/bin/gradle
-        if [ ! -x "$$gradle" ]; then
-          curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-$${gradle_version}-bin.zip"
-          echo "bafd5ce9cfaea0fbccfdc8439a1ac42fbd4cd9c89dc9a988228d8a2639a58e6c  /tmp/gradle.zip" | sha256sum -c
-          mkdir -p /opt/gradle-home/dists
-          unzip -q /tmp/gradle.zip -d /opt/gradle-home/dists
-        fi
-        "$$gradle" -p /work assembleDebug --no-daemon --console=plain
+        cd /work
+        ./gradlew assembleDebug --no-daemon --console=plain
         cp /work/app/build/outputs/apk/debug/app-debug.apk /out/orquita-debug.apk
         echo "APK listo: wear-app/dist/orquita-debug.apk"
 
