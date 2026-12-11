@@ -1,10 +1,16 @@
 package com.orcachi.orquita
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
@@ -59,6 +65,32 @@ object Net {
                 "No connection"
             }
         }
+
+    /** Canal /events del demonio: cada mensaje es el cuerpo de /status. El flujo termina cuando se cae la conexión. */
+    fun events(client: OkHttpClient, cfg: AppConfig, host: String): Flow<String> = callbackFlow {
+        val request = Request.Builder()
+            .url("http://$host/events")
+            .header("Authorization", "Bearer ${cfg.token}")
+            .build()
+        val socket = client.newBuilder().pingInterval(20, TimeUnit.SECONDS).build().newWebSocket(
+            request,
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    trySend(text)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    close()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    close(t)
+                }
+            },
+        )
+        awaitClose { socket.cancel() }
+    }
 
     // La primera conexión tras un rato inactivo pasa por tailscaled en el reloj y puede tardar más de 1 s.
     private const val PROBE_CALL_TIMEOUT_MS = 2500L

@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.IOException
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.abs
@@ -76,7 +77,7 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             // Mientras la pantalla es visible se consulta el estado del demonio; además deja la ruta de red caliente.
-            repeatOnLifecycle(Lifecycle.State.STARTED) { pollStatus() }
+            repeatOnLifecycle(Lifecycle.State.STARTED) { watchStatus() }
         }
     }
 
@@ -104,30 +105,56 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun pollStatus() {
+    /**
+     * Mantiene el estado del demonio al día: una consulta a /status elige el host y después escucha /events,
+     * que empuja cada cambio. Si el canal se cae, vuelve a empezar.
+     */
+    private suspend fun watchStatus() {
+        var attention: Set<String>? = null
+
+        fun apply(body: String) {
+            val sessions = DictationState.parseSessions(body)
+            val focus = DictationState.parseFocus(body)
+            Sessions.onRemote(sessions, focus?.id, SystemClock.elapsedRealtime())
+            DictationState.remote.value = Remote(DictationState.parseMood(body) ?: Mood.IDLE, focus = focus, sessions = sessions)
+            // Vibra cuando un agente nuevo, esté o no en foco, empieza a necesitar a una persona (PLAN §8.3).
+            val now = sessions.filter { it.state == "waiting" || it.state == "blocked" }.map { it.id }.toSet()
+            val before = attention
+            attention = now
+            if (before != null && (now - before).isNotEmpty()) Haptics.alert(applicationContext)
+        }
+
         while (coroutineContext.isActive) {
             val cfg = ConfigStore.load(applicationContext)
-            val previous = DictationState.remote.value.mood
-            val next = when (val pick = Net.pickHost(Net.client(cfg), cfg)) {
+            val client = Net.client(cfg)
+            when (val pick = Net.pickHost(client, cfg)) {
                 is Pick.Found -> {
                     DictationState.host = pick.host
-                    val sessions = DictationState.parseSessions(pick.body)
-                    val focus = DictationState.parseFocus(pick.body)
-                    Sessions.onRemote(sessions, focus?.id, SystemClock.elapsedRealtime())
-                    Remote(DictationState.parseMood(pick.body) ?: Mood.IDLE, focus = focus, sessions = sessions)
+                    apply(pick.body)
+                    val started = SystemClock.elapsedRealtime()
+                    try {
+                        Net.events(client, cfg, pick.host).collect { apply(it) }
+                    } catch (_: IOException) {
+                        // se reintenta abajo
+                    }
+                    if (SystemClock.elapsedRealtime() - started < FLAPPING_MS) delay(RETRY_MS)
                 }
-                is Pick.Rejected -> Remote(Mood.ERROR, pick.message)
-                Pick.Unreachable -> Remote(Mood.ERROR, "No connection")
+                is Pick.Rejected -> {
+                    DictationState.remote.value = Remote(Mood.ERROR, pick.message)
+                    delay(RETRY_MS)
+                }
+                Pick.Unreachable -> {
+                    DictationState.remote.value = Remote(Mood.ERROR, "No connection")
+                    attention = null
+                    delay(RETRY_MS)
+                }
             }
-            DictationState.remote.value = next
-            // Una doble vibración avisa que un agente necesita a una persona (PLAN §8.3).
-            if (next.mood == Mood.WAITING && previous != Mood.WAITING) Haptics.buzz(applicationContext, 80, 100, 80)
-            delay(POLL_MS)
         }
     }
 
     private companion object {
-        const val POLL_MS = 3_000L
+        const val RETRY_MS = 3_000L
+        const val FLAPPING_MS = 5_000L
         const val SETTLE_MS = 700L
         const val TOAST_MS = 2_500L
         const val TICK_MS = 12L
