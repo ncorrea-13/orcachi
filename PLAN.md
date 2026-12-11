@@ -668,3 +668,4 @@ Usa el **giroscopio** (`TYPE_GYROSCOPE`) y el **acelerómetro**. Pensado para cu
 - Orca no expone cuál es la pestaña activa en su interfaz (`terminal list` no trae ese dato), así que "chat enfocado" significa el elegido desde el reloj.
 - **Orden de los chats (2026-12-11):** el demonio ordena `sessions` del más reciente al más viejo (`updatedAt`). La app congela ese orden mientras el usuario navega (8 s sin tocar), para que la lista no se mueva bajo el dedo.
 - **Cambio de chat:** `terminal switch` de Orca tarda unos 2,5 s por sí solo (medido); el demonio reutiliza la lista de terminales 60 s y reintenta con una lista fresca si el handle quedó viejo. La app espera 0,5 s sin movimiento antes de pedirlo.
+- **Bisel fuera (2026-12-11):** la app ya no lee el bisel (`onRotaryScrollEvent`); el cambio de chat queda con el arrastre por el aro y los dos dedos. El bisel táctil del reloj del autor se estaba dañando con el uso.

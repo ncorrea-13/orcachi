@@ -34,7 +34,7 @@ Dictation works end to end on a Galaxy Watch5 Pro. The agent states of the face 
 - **Idle gestures:** while it waits for you, Orquita puts on glasses, reads a book, scrolls a phone, looks around, yawns or follows a beat. A tap interrupts any of them.
 - **Real state:** the daemon reports whether Orca is open, whether the session is locked and whether Orca is capturing audio. The face follows that report.
 - **The chat on the face:** the daemon picks the agent chat that needs you (blocked or waiting), else one that is working, else the last one that finished. The face shows its project and title on top and takes its mood from that chat alone: if you pick a chat that already finished, Orquita does not work because another chat does. The watch buzzes hard twice when any agent starts waiting for you, focused or not.
-- **Pick the chat from the watch:** one dot per agent session sits on the ring, colored by state, and the selected one shows its project and title. Turn the bezel, drag a finger around the ring or swipe with two fingers to move the selection. When you stop for 0.7 s, Orca switches to that chat.
+- **Pick the chat from the watch:** one dot per agent session sits on the ring, colored by state, and the selected one shows its project and title. Drag a finger around the ring or swipe with two fingers to move the selection. The bezel does nothing on purpose. When you stop for 0.7 s, Orca switches to that chat.
 - **Microphone mode:** press and hold the face for about half a second and the watch becomes a live microphone for the whole computer (`watch_mic` is the default source). The face turns cyan with a microphone and the sound waves follow your voice. A short tap turns it off. It never presses any Orca shortcut. Without a tap the microphone stays on, so look for the cyan face.
 - **Cancel with Back:** the watch's back button discards a dictation in progress. Outside a dictation it leaves the app as usual.
 - **Safe defaults:** the daemon checks a bearer token and the source address of each request, and binds only to the IPs of the interfaces you choose. It refuses `0.0.0.0`. It also refuses to press keys while the screen is locked, because the keys would reach the locker instead of Orca.
@@ -50,7 +50,7 @@ Dictation works end to end on a Galaxy Watch5 Pro. The agent states of the face 
 | 1     | Daemon and audio over scrcpy                                | Done                                                                                               |
 | 2     | Watch app with its own audio                                | Done, verified with the real watch                                                                 |
 | 3     | Animated face and agent state                               | In progress: all 8 moods follow state, the face shows the chat and you can switch chats from the watch; real Claude Code or Codex runs are still unchecked |
-| 4     | Navigation with gestures (bezel, swipes, motion)            | Not started                                                                                        |
+| 4     | Navigation with gestures (ring drag, two-finger swipe)      | Done                                                                                               |
 
 Known limits:
 
@@ -59,7 +59,7 @@ Known limits:
 - The face redraws at about 30 fps while the app is open. The battery cost is not measured.
 - Agent state comes from `orca agent list`. I checked `working`, `waiting` and `celebrating` against a simulated CLI (`tools/fake_orca_cli.py`). Orca reports OpenCode through a plugin it installs in OpenCode's config (`orca-opencode-status.js`), which sends busy, idle and permission or question requests. I read that plugin, but have not yet watched a live OpenCode, Claude Code or Codex run go through those states: `tools/watch_agents.py` does that.
 - Switching only works for agents that run in a terminal tab, and the daemon does not read Orca's visible tab back: if you click another tab on the notebook, the dots on the watch do not follow. A selection made on the watch holds for 5 minutes, then the face goes back to the automatic pick.
-- A circular drag cannot start at the very top of the ring: the system takes it for the pull-down panel. The bezel and the two-finger swipe work on the author's watch. Automated checks cover only the bezel and a single finger, because adb cannot inject two.
+- A circular drag cannot start at the very top of the ring: the system takes it for the pull-down panel. The two-finger swipe works on the author's watch. Automated checks cover only a single finger, because adb cannot inject two.
 - Each query to Orca's CLI costs about 0.5 s of CPU. The daemon asks only while the watch app is open and reuses the answer for 8 s.
 - Cancel sends a plain Escape. Orca treats it as "discard the dictation" only while it records, and in a terminal it would interrupt the agent. The daemon sends it only when it sees Orca capturing, and a dictation that ends in the same instant could still let one through.
 

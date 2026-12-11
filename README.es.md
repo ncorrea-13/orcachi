@@ -34,7 +34,7 @@ El dictado funciona de punta a punta en un Galaxy Watch5 Pro. Los estados de age
 - **Gestos en reposo:** mientras te espera, Orquita se pone lentes, lee un libro, mira el celular, mira alrededor, bosteza o sigue un ritmo. Un toque interrumpe cualquiera.
 - **Estado real:** el demonio informa si Orca está abierto, si la sesión está bloqueada y si Orca está capturando audio. La cara sigue ese informe.
 - **El chat en la cara:** el demonio elige el chat de agente que te necesita (bloqueado o esperando), si no uno que trabaja, si no el último que terminó. La cara muestra arriba su proyecto y su título y toma su estado solo de ese chat: si elegís uno que ya terminó, Orquita no trabaja porque otro chat lo hace. El reloj vibra fuerte dos veces cuando cualquier agente, en foco o no, empieza a esperarte.
-- **Elegir el chat desde el reloj:** hay un punto por sesión de agente en el aro, con el color de su estado, y la elegida muestra su proyecto y título. Girá el bisel, arrastrá un dedo por el aro o deslizá con dos dedos para mover la elección. Cuando te detenés 0,7 s, Orca cambia a ese chat.
+- **Elegir el chat desde el reloj:** hay un punto por sesión de agente en el aro, con el color de su estado, y la elegida muestra su proyecto y título. Arrastrá un dedo por el aro o deslizá con dos dedos para mover la elección. El bisel no hace nada a propósito. Cuando te detenés 0,7 s, Orca cambia a ese chat.
 - **Modo micrófono:** mantené apretada la cara medio segundo y el reloj pasa a ser un micrófono en vivo para toda la computadora (`watch_mic` es la fuente por defecto). La cara se pone cian con un micrófono y las ondas siguen tu voz. Un toque corto lo apaga. Nunca toca ningún atajo de Orca. Si no lo apagás, el micrófono sigue abierto: buscá la cara cian.
 - **Cancelar con Atrás:** el botón de atrás del reloj descarta un dictado en curso. Fuera de un dictado sale de la app como siempre.
 - **Valores seguros por defecto:** el demonio revisa un token y la dirección de origen de cada pedido, y escucha solo en las IPs de las interfaces que elijas. Rechaza `0.0.0.0`. También se niega a apretar teclas con la pantalla bloqueada, porque las teclas llegarían al bloqueador y no a Orca.
@@ -50,7 +50,7 @@ El dictado funciona de punta a punta en un Galaxy Watch5 Pro. Los estados de age
 | 1    | Demonio y audio por scrcpy                                   | Hecha                                                                                                    |
 | 2    | App del reloj con audio propio                               | Hecha, verificada con el reloj real                                                                      |
 | 3    | Cara animada y estado de los agentes                         | En progreso: los 8 estados siguen el estado, la cara muestra el chat y se puede cambiar de chat desde el reloj; faltan probar ejecuciones reales de Claude Code o Codex |
-| 4    | Navegación con gestos (bisel, deslizamientos, movimiento)    | Sin empezar                                                                                              |
+| 4    | Navegación con gestos (arrastre por el aro, dos dedos)       | Hecha                                                                                                    |
 
 Límites conocidos:
 
@@ -59,7 +59,7 @@ Límites conocidos:
 - La cara se redibuja a unos 30 fps mientras la app está abierta. No se midió el gasto de batería.
 - El estado de los agentes sale de `orca agent list`. Comprobé `working`, `waiting` y `celebrating` contra una CLI simulada (`tools/fake_orca_cli.py`). Orca informa a OpenCode con un plugin que instala en su configuración (`orca-opencode-status.js`), que envía ocupado, libre y pedidos de permiso o pregunta. Leí ese plugin, pero todavía no vi pasar una ejecución real de OpenCode, Claude Code o Codex por esos estados: `tools/watch_agents.py` sirve para eso.
 - Cambiar de chat solo funciona con agentes que corren en una pestaña de terminal, y el demonio no lee de vuelta la pestaña que Orca tiene a la vista: si hacés clic en otra pestaña en la notebook, los puntos del reloj no la siguen. Una elección hecha en el reloj dura 5 minutos y después la cara vuelve a la automática.
-- Un arrastre circular no puede empezar en el tramo más alto del aro: el sistema lo toma por el panel que baja desde arriba. El bisel y el deslizamiento con dos dedos funcionan en el reloj del autor. Las pruebas automáticas cubren solo el bisel y un dedo, porque adb no puede inyectar dos.
+- Un arrastre circular no puede empezar en el tramo más alto del aro: el sistema lo toma por el panel que baja desde arriba. El deslizamiento con dos dedos funciona en el reloj del autor. Las pruebas automáticas cubren solo un dedo, porque adb no puede inyectar dos.
 - Cada consulta a la CLI de Orca gasta unos 0,5 s de CPU. El demonio consulta solo mientras la app del reloj está abierta y reutiliza la respuesta 8 s.
 - Cancelar manda un Escape suelto. Orca lo toma como "descartar el dictado" solo mientras graba, y en una terminal interrumpiría al agente. El demonio lo manda únicamente cuando ve a Orca capturando, y un dictado que termine en ese mismo instante todavía podría dejar pasar uno.
 

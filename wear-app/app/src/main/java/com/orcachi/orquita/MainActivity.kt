@@ -16,7 +16,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -27,13 +26,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -174,9 +170,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Un detent del bisel entrega un valor grande: se cuenta como un paso, sin importar su magnitud.
-// Un paso cada 350 ms como mucho: una pasada rápida del dedo por el bisel mueve un chat, no cinco.
-private const val ROTARY_COOLDOWN_MS = 350L
 private const val TWO_FINGER_SWIPE_PX = 110f
 private const val SLIDE_MS = 260
 private const val HOLD_MS = 450L
@@ -223,7 +216,6 @@ private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit, onMic: () ->
     val currentOnMic by rememberUpdatedState(onMic)
     val idle by rememberUpdatedState(ui.phase == Phase.IDLE)
     val sessionCount by rememberUpdatedState(sessions.sessions.size)
-    val focusRequester = remember { FocusRequester() }
     // Al cambiar de chat, el título saliente se va hacia un costado y el nuevo entra desde el otro (estilo de app).
     val slide = remember { Animatable(1f) }
     var slideFrom by remember { mutableStateOf<Focus?>(null) }
@@ -238,24 +230,11 @@ private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit, onMic: () ->
             slideFrom = null
         }
     }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    val lastRotary = remember { longArrayOf(0L) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            // Bisel: un detent mueve la elección; sentido horario = siguiente.
-            .onRotaryScrollEvent { event ->
-                val now = SystemClock.uptimeMillis()
-                if (event.verticalScrollPixels != 0f && now - lastRotary[0] >= ROTARY_COOLDOWN_MS) {
-                    lastRotary[0] = now
-                    currentOnStep(if (event.verticalScrollPixels > 0f) 1 else -1)
-                }
-                true
-            }
-            .focusRequester(focusRequester)
-            .focusable()
             .pointerInput(Unit) {
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
