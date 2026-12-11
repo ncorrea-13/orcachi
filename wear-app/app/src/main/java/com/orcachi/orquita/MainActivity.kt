@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.abs
@@ -78,6 +79,13 @@ class MainActivity : ComponentActivity() {
                     if (granted) DictationService.toggle(this) else permission.launch(Manifest.permission.RECORD_AUDIO)
                 },
                 onStep = ::stepSession,
+                onMic = {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        DictationService.micStart(this)
+                    } else {
+                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
             )
         }
         lifecycleScope.launch {
@@ -171,24 +179,29 @@ class MainActivity : ComponentActivity() {
 private const val ROTARY_COOLDOWN_MS = 350L
 private const val TWO_FINGER_SWIPE_PX = 110f
 private const val SLIDE_MS = 260
+private const val HOLD_MS = 450L
+private val MIC_PHASES = setOf(Phase.CONNECTING, Phase.RECORDING, Phase.STOPPING)
+
+private enum class HoldOutcome { RELEASED, MOVED }
 
 @Composable
-private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit) {
+private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit, onMic: () -> Unit) {
     val ui by DictationState.flow.collectAsStateWithLifecycle()
     val remote by DictationState.remote.collectAsStateWithLifecycle()
     val forced by DictationState.forcedMood.collectAsStateWithLifecycle()
     val forcedBehavior by DictationState.forcedBehavior.collectAsStateWithLifecycle()
     val sessions by Sessions.view.collectAsStateWithLifecycle()
     val toast by DictationState.toast.collectAsStateWithLifecycle()
+    val mic by DictationState.micMode.collectAsStateWithLifecycle()
 
     // Durante un dictado manda lo que pasa en el reloj; fuera de él, lo que informa el demonio.
-    val mood = forced ?: if (forcedBehavior != null) Mood.IDLE else when (ui.phase) {
+    val mood = forced ?: if (forcedBehavior != null) Mood.IDLE else if (mic && ui.phase in MIC_PHASES) Mood.MIC else when (ui.phase) {
         Phase.RECORDING -> Mood.LISTENING
         Phase.STOPPING -> Mood.THINKING
         Phase.ERROR -> Mood.ERROR
         Phase.CONNECTING, Phase.IDLE -> remote.mood
     }
-    val caption = toast ?: if (forced != null) forced?.name?.lowercase().orEmpty() else if (forcedBehavior != null) "Tap to dictate" else when (ui.phase) {
+    val caption = toast ?: if (forced != null) forced?.name?.lowercase().orEmpty() else if (forcedBehavior != null) "Tap to dictate" else if (mic && ui.phase in MIC_PHASES) (if (ui.phase == Phase.CONNECTING) "Connecting…" else "Mic live") else when (ui.phase) {
         Phase.CONNECTING -> "Connecting…"
         Phase.RECORDING -> "Listening"
         Phase.STOPPING -> "Transcribing…"
@@ -207,6 +220,8 @@ private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit) {
 
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnStep by rememberUpdatedState(onStep)
+    val currentOnMic by rememberUpdatedState(onMic)
+    val idle by rememberUpdatedState(ui.phase == Phase.IDLE)
     val sessionCount by rememberUpdatedState(sessions.sessions.size)
     val focusRequester = remember { FocusRequester() }
     // Al cambiar de chat, el título saliente se va hacia un costado y el nuevo entra desde el otro (estilo de app).
@@ -252,7 +267,38 @@ private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit) {
                     val degreesPerStep = (360f / max(sessionCount, 1)).coerceIn(60f, 90f)
                     val arc = Sessions.Accumulator { degreesPerStep }
                     var lastAngle = angleOf(down.position - center)
+                    val lastDown = down.position
                     var moved = false
+                    // Mantener apretado el centro enciende el micrófono; un toque corto después lo apaga (lo hace onTap).
+                    if (!onRing && idle) {
+                        val outcome = withTimeoutOrNull(HOLD_MS) {
+                            var result: HoldOutcome? = null
+                            while (result == null) {
+                                val e = awaitPointerEvent(PointerEventPass.Main)
+                                val pressed = e.changes.filter { it.pressed }
+                                result = when {
+                                    pressed.isEmpty() -> HoldOutcome.RELEASED
+                                    pressed.size >= 2 || (pressed[0].position - lastDown).getDistance() > slop -> HoldOutcome.MOVED
+                                    else -> null
+                                }
+                            }
+                            result
+                        }
+                        when (outcome) {
+                            HoldOutcome.RELEASED -> { currentOnTap(); return@awaitEachGesture }
+                            HoldOutcome.MOVED -> moved = true
+                            null -> {
+                                currentOnMic()
+                                // Se consume el resto del gesto para que soltar no cuente como el toque que lo apaga.
+                                while (true) {
+                                    val e = awaitPointerEvent(PointerEventPass.Main)
+                                    e.changes.forEach { it.consume() }
+                                    if (e.changes.none { it.pressed }) break
+                                }
+                                return@awaitEachGesture
+                            }
+                        }
+                    }
                     var twoFingerStart: Float? = null
                     var twoFingerDone = false
                     while (true) {

@@ -33,6 +33,9 @@ object DictationState {
     /** Estado del demonio (`mood` de /status), consultado mientras la app está visible. */
     val remote = MutableStateFlow(Remote())
 
+    /** Verdadero mientras la sesión actual es de micrófono (mantener apretado) y no un dictado hacia Orca. */
+    val micMode = MutableStateFlow(false)
+
     /** Solo para revisar las caras en un build de debug: `am broadcast ... --es mood sleeping`. */
     val forcedMood = MutableStateFlow<Mood?>(null)
 

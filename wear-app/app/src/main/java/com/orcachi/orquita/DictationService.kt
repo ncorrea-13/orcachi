@@ -60,18 +60,21 @@ class DictationService : LifecycleService() {
         goForeground()
         when (intent?.action) {
             ACTION_TOGGLE -> toggle()
+            ACTION_MIC_START -> if (session?.isActive != true) toggle(mic = true)
             ACTION_CANCEL -> cancel()
         }
         return START_NOT_STICKY
     }
 
-    private fun toggle() {
+    private fun toggle(mic: Boolean = false) {
         val running = session?.isActive == true
         if (!running) {
             session = lifecycleScope.launch {
                 try {
-                    runSession(ConfigStore.load(applicationContext))
+                    DictationState.micMode.value = mic
+                    runSession(ConfigStore.load(applicationContext), mic)
                 } finally {
+                    DictationState.micMode.value = false
                     // Si la sesión se cortó desde afuera, la pantalla no puede quedar en "grabando".
                     val phase = DictationState.flow.value.phase
                     if (phase != Phase.IDLE && phase != Phase.ERROR) DictationState.set(Phase.IDLE)
@@ -103,11 +106,12 @@ class DictationService : LifecycleService() {
         }
     }
 
-    private suspend fun runSession(cfg: AppConfig) {
+    private suspend fun runSession(cfg: AppConfig, mic: Boolean) {
         connected = false
         val events = Channel<Event>(Channel.UNLIMITED)
         inbox = events
-        val frames = Channel<ByteArray>(MAX_PREROLL_FRAMES, BufferOverflow.DROP_OLDEST)
+        // El dictado guarda 5 s mientras conecta; el micrófono en vivo solo 100 ms, o esa demora quedaría fija en la llamada.
+        val frames = Channel<ByteArray>(if (mic) MIC_PREROLL_FRAMES else MAX_PREROLL_FRAMES, BufferOverflow.DROP_OLDEST)
         val capture = AudioCapture(
             cfg.audioSource,
             onFrame = { frame, level ->
@@ -120,7 +124,7 @@ class DictationService : LifecycleService() {
         var sender: Job? = null
         try {
             DictationState.set(Phase.CONNECTING)
-            acquireLocks()
+            acquireLocks(mic)
             capture.start()
 
             val client = Net.client(cfg)
@@ -140,7 +144,7 @@ class DictationService : LifecycleService() {
                 .newWebSocket(request, listener(events, opened))
             ws = socket
             withTimeout(OPEN_TIMEOUT_MS) { opened.await() }
-            socket.send(HELLO)
+            socket.send(if (mic) HELLO_MIC else HELLO)
             connected = true
             Log.i(TAG, "connected to $host")
 
@@ -289,10 +293,11 @@ class DictationService : LifecycleService() {
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
     }
 
-    private fun acquireLocks() {
+    private fun acquireLocks(mic: Boolean) {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "orquita:dictation")
-            .apply { setReferenceCounted(false); acquire(WAKE_LOCK_MS) }
+            // El micrófono puede quedar abierto horas: sin límite, se suelta al cerrar la sesión (releaseLocks).
+            .apply { setReferenceCounted(false); if (mic) acquire() else acquire(WAKE_LOCK_MS) }
         // Con la pantalla apagada el Wi-Fi del reloj entra en ahorro y la latencia se dispara (PLAN §5.0).
         wifiLock = getSystemService(WifiManager::class.java)
             ?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "orquita:dictation")
@@ -309,12 +314,15 @@ class DictationService : LifecycleService() {
     companion object {
         private const val ACTION_TOGGLE = "com.orcachi.orquita.TOGGLE"
         private const val ACTION_CANCEL = "com.orcachi.orquita.CANCEL"
+        private const val ACTION_MIC_START = "com.orcachi.orquita.MIC_START"
         private const val CHANNEL = "dictation"
         private const val NOTIFICATION_ID = 1
         private const val HELLO = """{"type":"hello","format":"s16le","rate":16000,"channels":1}"""
+        private const val HELLO_MIC = """{"type":"hello","format":"s16le","rate":16000,"channels":1,"mode":"mic"}"""
         private const val STOP = """{"type":"stop"}"""
         private const val CANCEL = """{"type":"cancel"}"""
         private const val CANCEL_TIMEOUT_MS = 5_000L
+        private const val MIC_PREROLL_FRAMES = 5
         private const val MAX_PREROLL_FRAMES = 250 // 5 s de audio guardado mientras se conecta
         private const val MAX_QUEUE_BYTES = 128 * 1024L
         private const val OPEN_TIMEOUT_MS = 3_000L
@@ -325,6 +333,11 @@ class DictationService : LifecycleService() {
 
         fun cancel(context: Context) {
             val intent = Intent(context, DictationService::class.java).setAction(ACTION_CANCEL)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun micStart(context: Context) {
+            val intent = Intent(context, DictationService::class.java).setAction(ACTION_MIC_START)
             ContextCompat.startForegroundService(context, intent)
         }
 

@@ -259,6 +259,7 @@ private class Pen(
             Mood.THINKING -> Violet.copy(alpha = 0.55f)
             Mood.CELEBRATING -> Pink.copy(alpha = 0.6f)
             Mood.ERROR -> Coral.copy(alpha = 0.65f)
+            Mood.MIC -> Cyan.copy(alpha = 0.7f)
             Mood.IDLE -> Ring
         }
         d.drawCircle(FaceFill, 56f * u, o(0f, 0f))
@@ -272,6 +273,7 @@ private class Pen(
             Mood.THINKING -> thinking(t)
             Mood.CELEBRATING -> celebrating(t)
             Mood.ERROR -> error(t)
+            Mood.MIC -> mic(t, level)
         }
     }
 
@@ -465,6 +467,24 @@ private class Pen(
         for (side in intArrayOf(-1, 1)) {
             curve(Red, side * 38f, -14f, side * (38f + 8f * k), 0f, side * 38f, 14f, 2f)
             curve(Red, side * 46f, -20f, side * (46f + 12f * k), 0f, side * 46f, 20f, 2f)
+        }
+    }
+
+    /** Orquita con un micrófono delante: las ondas de los costados siguen el nivel real, como en `listening` pero en cian. */
+    private fun mic(t: Float, level: Float) {
+        circle(Cyan, -14f, -12f, 8f)
+        circle(Cyan, 14f, -12f, 8f)
+        circle(FaceFill, -12.5f, -10f, 3.2f)
+        circle(FaceFill, 15.5f, -10f, 3.2f)
+        line(Cyan, 0f, 8f, 0f, 19f, 13f)
+        for (y in floatArrayOf(11f, 14f, 17f)) line(FaceFill, -3.5f, y, 3.5f, y, 1.3f)
+        curve(Cyan, -11f, 14f, 0f, 38f, 11f, 14f, 2f)
+        line(Cyan, 0f, 27f, 0f, 33f, 2f)
+        line(Cyan, -6f, 33f, 6f, 33f, 2f)
+        val k = 0.35f + level * 1.6f + sin(t * 4f) * 0.05f
+        for (side in intArrayOf(-1, 1)) {
+            curve(Cyan, side * 38f, -12f, side * (38f + 8f * k), 0f, side * 38f, 12f, 2f)
+            curve(Cyan, side * 46f, -18f, side * (46f + 12f * k), 0f, side * 46f, 18f, 2f)
         }
     }
 

@@ -260,8 +260,8 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
                 if kind == "stop":
                     if starter is not None:
                         await starter
-                    await stream.flush()
                     if not mic:
+                        await stream.flush()
                         await dictation.stop()
                     await _send(ws, type="state", state="idle")
                     break
