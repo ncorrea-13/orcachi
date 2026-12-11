@@ -1,0 +1,6 @@
+// Con AGP 9 Kotlin viene incorporado: no se aplica `kotlin-android`. Declarar el plugin de Compose
+// con esta versión alinea el Kotlin Gradle Plugin (AGP trae 2.2.10 por defecto).
+plugins {
+    id "com.android.application" version "9.4.1" apply false
+    id "org.jetbrains.kotlin.plugin.compose" version "2.5.0" apply false
+}
