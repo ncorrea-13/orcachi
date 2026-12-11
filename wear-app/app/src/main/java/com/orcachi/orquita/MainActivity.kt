@@ -11,6 +11,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -155,15 +160,17 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val RETRY_MS = 3_000L
         const val FLAPPING_MS = 5_000L
-        const val SETTLE_MS = 700L
+        const val SETTLE_MS = 900L
         const val TOAST_MS = 2_500L
         const val TICK_MS = 12L
     }
 }
 
 // Un detent del bisel entrega un valor grande: se cuenta como un paso, sin importar su magnitud.
-private const val ROTARY_COOLDOWN_MS = 50L
-private const val TWO_FINGER_SWIPE_PX = 70f
+// Un paso cada 350 ms como mucho: una pasada rápida del dedo por el bisel mueve un chat, no cinco.
+private const val ROTARY_COOLDOWN_MS = 350L
+private const val TWO_FINGER_SWIPE_PX = 110f
+private const val SLIDE_MS = 260
 
 @Composable
 private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit) {
@@ -202,6 +209,20 @@ private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit) {
     val currentOnStep by rememberUpdatedState(onStep)
     val sessionCount by rememberUpdatedState(sessions.sessions.size)
     val focusRequester = remember { FocusRequester() }
+    // Al cambiar de chat, el título saliente se va hacia un costado y el nuevo entra desde el otro (estilo de app).
+    val slide = remember { Animatable(1f) }
+    var slideFrom by remember { mutableStateOf<Focus?>(null) }
+    var lastLabel by remember { mutableStateOf(label) }
+    LaunchedEffect(label?.id) {
+        val previous = lastLabel
+        lastLabel = label
+        if (previous != null && label != null && previous.id != label.id) {
+            slideFrom = previous
+            slide.snapTo(0f)
+            slide.animateTo(1f, tween(SLIDE_MS, easing = FastOutSlowInEasing))
+            slideFrom = null
+        }
+    }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     val lastRotary = remember { longArrayOf(0L) }
 
@@ -227,8 +248,8 @@ private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit) {
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val ringStart = min(size.width, size.height) / 2f * 0.72f
                     val onRing = (down.position - center).getDistance() >= ringStart
-                    // Cada punto ocupa 360/n grados; entre 30 y 60 para que ni sea inmanejable ni exija media vuelta.
-                    val degreesPerStep = (360f / max(sessionCount, 1)).coerceIn(30f, 60f)
+                    // Cada punto ocupa 360/n grados; entre 60 y 90 para que un roce no salte de chat.
+                    val degreesPerStep = (360f / max(sessionCount, 1)).coerceIn(60f, 90f)
                     val arc = Sessions.Accumulator { degreesPerStep }
                     var lastAngle = angleOf(down.position - center)
                     var moved = false
@@ -269,6 +290,9 @@ private fun OrquitaScreen(onTap: () -> Unit, onStep: (Int) -> Unit) {
     ) {
         OrquitaFace(
             label = label,
+            labelFrom = slideFrom,
+            labelSlide = slide.value,
+            labelDirection = sessions.direction,
             dots = dots,
             mood = mood,
             level = ui.level,

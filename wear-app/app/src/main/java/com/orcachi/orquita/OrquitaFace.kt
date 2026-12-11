@@ -53,6 +53,9 @@ data class Dot(val state: String?, val selected: Boolean)
 
 private val LABELLED = setOf(Mood.IDLE, Mood.WORKING, Mood.WAITING, Mood.CELEBRATING)
 
+/** Cuánto se desplaza el título al cambiar de chat, en unidades del SVG. */
+private const val HEADER_TRAVEL = 24f
+
 /** Mitad del ancho de la cara en unidades del SVG (radio 56) más un margen. */
 private const val HALF_EXTENT = 62f
 
@@ -69,6 +72,9 @@ fun OrquitaFace(
     playful: Boolean = false,
     forcedBehavior: Behavior? = null,
     label: Focus? = null,
+    labelFrom: Focus? = null,
+    labelSlide: Float = 1f,
+    labelDirection: Int = 0,
     dots: List<Dot> = emptyList(),
 ) {
     val measurer = rememberTextMeasurer()
@@ -100,7 +106,15 @@ fun OrquitaFace(
             else -> { director.reset(); null to 0f }
         }
         pen.face(mood, t, smoothLevel, behavior, local)
-        if (label != null && behavior == null && mood in LABELLED) pen.header(label, mood)
+        if (label != null && behavior == null && mood in LABELLED) {
+            val travel = HEADER_TRAVEL * labelDirection
+            if (labelFrom != null && labelSlide < 1f) {
+                pen.header(labelFrom, mood, dx = -travel * labelSlide, alpha = 1f - labelSlide)
+                pen.header(label, mood, dx = travel * (1f - labelSlide), alpha = labelSlide)
+            } else {
+                pen.header(label, mood)
+            }
+        }
         if (dots.size >= 2 && mood in LABELLED) pen.dots(dots)
         if (caption.isNotEmpty()) pen.caption(caption)
     }
@@ -191,7 +205,7 @@ private class Pen(
     }
 
     /** Proyecto y nombre del chat arriba, donde no tapan el texto de estado de abajo. */
-    fun header(focus: Focus, mood: Mood) {
+    fun header(focus: Focus, mood: Mood, dx: Float = 0f, alpha: Float = 1f) {
         val project = focus.project ?: return
         val accent = when (mood) {
             Mood.WAITING -> Amber
@@ -207,8 +221,8 @@ private class Pen(
             maxLines = 1,
             constraints = Constraints(maxWidth = (54f * u).toInt()),
         )
-        val topFirst = o(0f, -47f)
-        d.drawText(first, accent, Offset(topFirst.x - first.size.width / 2f, topFirst.y))
+        val topFirst = o(dx, -47f)
+        d.drawText(first, accent.copy(alpha = accent.alpha * alpha), Offset(topFirst.x - first.size.width / 2f, topFirst.y))
         val chat = focus.title ?: return
         val second = measurer.measure(
             text = chat,
@@ -218,8 +232,8 @@ private class Pen(
             maxLines = 1,
             constraints = Constraints(maxWidth = (72f * u).toInt()),
         )
-        val topSecond = o(0f, -39f)
-        d.drawText(second, White.copy(alpha = 0.6f), Offset(topSecond.x - second.size.width / 2f, topSecond.y))
+        val topSecond = o(dx, -39f)
+        d.drawText(second, White.copy(alpha = 0.6f * alpha), Offset(topSecond.x - second.size.width / 2f, topSecond.y))
     }
 
     fun caption(value: String) {

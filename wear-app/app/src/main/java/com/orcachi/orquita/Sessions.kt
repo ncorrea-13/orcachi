@@ -8,7 +8,7 @@ import kotlin.math.abs
  * se enteran cuando se deja de girar (ver MainActivity). Pasado un rato sin tocar, vuelve a seguir al demonio.
  */
 object Sessions {
-    data class View(val sessions: List<Session> = emptyList(), val selected: Int = -1) {
+    data class View(val sessions: List<Session> = emptyList(), val selected: Int = -1, val direction: Int = 0) {
         val current: Session? get() = sessions.getOrNull(selected)
     }
 
@@ -34,7 +34,7 @@ object Sessions {
         if (next == current.selected) return null
         userChoice = current.sessions[next].id
         touchedAt = now
-        view.value = current.copy(selected = next)
+        view.value = current.copy(selected = next, direction = if (delta > 0) 1 else -1)
         return current.sessions[next]
     }
 
