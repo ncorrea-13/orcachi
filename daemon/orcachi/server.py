@@ -5,6 +5,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import socket
 import time
 from typing import Awaitable, Callable
 
@@ -25,6 +26,9 @@ FOCUS_MIN_INTERVAL_S = 0.3
 HELLO_TIMEOUT_S = 5.0
 MAX_FRAME_BYTES = 1 << 16
 REBIND_EVERY_S = 5.0
+KEEPALIVE_IDLE_S = 30
+KEEPALIVE_INTERVAL_S = 10
+KEEPALIVE_PROBES = 3
 
 CFG = web.AppKey("cfg", Config)
 ORCA = web.AppKey("orca", Orca)
@@ -327,12 +331,34 @@ async def wanted_hosts(cfg: Config) -> list[str]:
     return hosts
 
 
+def listen_socket(host: str, port: int) -> socket.socket:
+    """Socket de escucha con keepalive corto: los pares muertos (reloj que perdió la tailnet) se cierran en ~60 s.
+
+    Sin esto el kernel espera 2 h antes de sondear, y cada reconexión del reloj deja un socket huérfano.
+    Linux hereda estas opciones en los sockets aceptados.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE_IDLE_S)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, KEEPALIVE_INTERVAL_S)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, KEEPALIVE_PROBES)
+        sock.bind((host, port))
+        sock.listen(128)
+    except OSError:
+        sock.close()
+        raise
+    sock.setblocking(False)
+    return sock
+
+
 async def serve(app: web.Application) -> None:
     """Escucha solo en las IPs elegidas; si una todavía no existe, reintenta sin morir."""
     cfg = app[CFG]
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
-    sites: dict[str, web.TCPSite] = {}
+    sites: dict[str, web.SockSite] = {}
     warned: set[str] = set()
     try:
         while True:
@@ -343,8 +369,8 @@ async def serve(app: web.Application) -> None:
             for host in hosts:
                 if host in sites:
                     continue
-                site = web.TCPSite(runner, host, cfg.port)
                 try:
+                    site = web.SockSite(runner, listen_socket(host, cfg.port))
                     await site.start()
                 except OSError as exc:
                     if host not in warned:
