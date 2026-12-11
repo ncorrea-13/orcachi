@@ -23,6 +23,10 @@ LOCAL_TIMEOUT_S = 6.0
 REMOTE_TIMEOUT_S = 8.0
 SWITCH_TIMEOUT_S = 10.0
 TERMINALS_TTL_S = 60.0
+# `/status` no espera a un entorno lento más que esto: responde con lo último que sabe y el refresco sigue de fondo.
+SNAPSHOT_WAIT_S = 1.5
+# Cuánto se sigue mostrando lo último que dijo un entorno que dejó de responder.
+STALE_AFTER_S = 60.0
 # Lo que se elige desde el reloj manda sobre la elección automática durante este tiempo.
 SELECTION_TTL_S = 300.0
 MAIN_WORKSPACES = ("main", "master")
@@ -163,9 +167,11 @@ class AgentWatcher:
         self._run = runner
         self._clock = clock
         self._wall = wall
-        self._lock = asyncio.Lock()
         self._agents: tuple[Agent, ...] = ()
         self._fetched_at: float | None = None
+        self._by_host: dict[str, tuple[tuple[Agent, ...], float]] = {}
+        self._host_at: dict[str, float] = {}
+        self._tasks: dict[str, asyncio.Task[None]] = {}
         self._working: set[tuple[str, str]] = set()
         self._celebrate_until: dict[tuple[str, str], float] = {}
         self._warned: dict[str, str] = {}
@@ -244,16 +250,30 @@ class AgentWatcher:
         raise OrcachiError("session_not_found", 404, "la terminal de ese agente ya no está abierta")
 
     async def snapshot(self, active: bool = True) -> Snapshot:
-        """`active` es falso con Orca cerrado o la sesión bloqueada: no se gasta una consulta."""
+        """`active` es falso con Orca cerrado o la sesión bloqueada: no se gasta una consulta.
+
+        Cada entorno se consulta por separado y de fondo: una VM caída no demora a los demás ni a `/status`.
+        """
         if not self.enabled or not active:
             return Snapshot()
-        async with self._lock:
-            now = self._clock()
-            if self._fetched_at is None or now - self._fetched_at >= self.cfg.agents_poll_seconds:
-                await self._refresh(now)
-            return self._snapshot()
+        now = self._clock()
+        waiting: list[asyncio.Task[None]] = []
+        for selector in ["local", *self.cfg.orca_environments]:
+            task = self._tasks.get(selector)
+            if task is not None and not task.done():
+                waiting.append(task)
+                continue
+            last = self._host_at.get(selector)
+            if last is None or now - last >= self.cfg.agents_poll_seconds:
+                self._host_at[selector] = now
+                task = asyncio.ensure_future(self._refresh_host(selector, now))
+                self._tasks[selector] = task
+                waiting.append(task)
+        if waiting:
+            await asyncio.wait(waiting, timeout=SNAPSHOT_WAIT_S)
+        return self._snapshot()
 
-    async def _fetch(self, selector: str) -> list[Agent]:
+    async def _fetch(self, selector: str) -> list[Agent] | None:
         argv = [self.cfg.orca_cli, "agent", "list", "--json"]
         timeout = LOCAL_TIMEOUT_S
         if selector != "local":
@@ -284,13 +304,23 @@ class AgentWatcher:
             self._warned[selector] = problem
         else:
             self._warned.pop(selector, None)
-        return agents
+        return None if problem else agents
 
-    async def _refresh(self, now: float) -> None:
-        selectors = ["local", *self.cfg.orca_environments]
-        results = await asyncio.gather(*(self._fetch(s) for s in selectors))
-        agents = tuple(a for group in results for a in group)
+    async def _refresh_host(self, selector: str, now: float) -> None:
+        try:
+            agents = await self._fetch(selector)
+        except Exception:  # una tarea de fondo no debe morir en silencio
+            log.exception("falló la consulta de agentes de %s", selector)
+            agents = None
+        if agents is not None:
+            self._by_host[selector] = (tuple(agents), now)
+        self._apply(self._clock())
 
+    def _apply(self, now: float) -> None:
+        """Junta lo último de cada entorno y detecta quién terminó de trabajar (para celebrar)."""
+        agents = tuple(
+            a for group, at in self._by_host.values() if now - at <= STALE_AFTER_S for a in group
+        )
         working_now = {(a.host, a.session_id) for a in agents if a.state == "working"}
         finished = {(a.host, a.session_id) for a in agents if a.state == "done"} & self._working
         fresh = self._fetched_at is not None and now - self._fetched_at <= MAX_GAP_FOR_CELEBRATION_S

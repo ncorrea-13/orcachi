@@ -649,6 +649,30 @@ class AgentWatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([a.host for a in snap.agents], ["local"])
         self.assertTrue(any("--environment" in c and "vm" in c for c in self.calls))
 
+    async def test_a_slow_environment_does_not_delay_the_snapshot(self) -> None:
+        import orcachi.agents as agents_mod
+
+        self.answer("local", row("a", "working"))
+        self.answer("vm", row("r", "done"))
+        base = self.runner
+
+        async def slow_vm(*argv: str, timeout: float = 5.0):
+            if "--environment" in argv:
+                await asyncio.sleep(3)
+            return await base(*argv, timeout=timeout)
+
+        old, agents_mod.SNAPSHOT_WAIT_S = agents_mod.SNAPSHOT_WAIT_S, 0.2
+        try:
+            w = AgentWatcher(load(ORCACHI_ORCA_ENVIRONMENTS="vm"), runner=slow_vm, clock=self.clock, wall=lambda: 1_000.0)
+            started = asyncio.get_running_loop().time()
+            snap = await w.snapshot()
+            self.assertLess(asyncio.get_running_loop().time() - started, 1.0, "no espera a la VM lenta")
+            self.assertEqual([a.host for a in snap.agents], ["local"])
+            await asyncio.sleep(3.2)
+            self.assertEqual(sorted(a.host for a in (await w.snapshot()).agents), ["local", "vm"], "la VM aparece cuando responde")
+        finally:
+            agents_mod.SNAPSHOT_WAIT_S = old
+
     async def test_environment_agents_are_tagged_with_their_host(self) -> None:
         self.answer("local")
         self.answer("vm", row("r", "working"))
