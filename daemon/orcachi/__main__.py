@@ -55,6 +55,7 @@ async def check(cfg: Config) -> int:
     )
     print(f"atajos          : {shortcuts}")
     print(f"Orca abierto    : {await orca.is_running()}")
+    print(f"agentes         : cada {cfg.agents_poll_seconds}s como mucho, CLI {cfg.orca_cli}, entornos: {', '.join(cfg.orca_environments) or 'solo local'}")
     print(f"pantalla bloq.  : {await orca.is_locked()}  (procesos: {', '.join(cfg.lock_processes)})")
     try:
         sink = await audio._index_of("sinks", cfg.sink)

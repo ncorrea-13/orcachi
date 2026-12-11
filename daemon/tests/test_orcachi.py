@@ -1,9 +1,11 @@
 import asyncio
+import json
 import unittest
 
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
+from orcachi.agents import AgentWatcher, Snapshot, agent_mood, parse_agents, pick_focus
 from orcachi.audio import WatchStream, match_capture, pick_sink_input
 from orcachi.config import Config, ConfigError, Shortcut
 from orcachi.orca import has_window, wtype_args
@@ -142,11 +144,13 @@ class FakeOrca:
 
     async def focus_and_send(self, shortcut: Shortcut) -> None:
         self.sent.append(shortcut)
-        if shortcut == self.cfg.shortcuts["dictation"] and self.dictation_works:
+        if shortcut == self.cfg.shortcuts["cancel"]:
+            self.audio.capturing = False
+        elif shortcut == self.cfg.shortcuts["dictation"] and self.dictation_works:
             self.audio.capturing = not self.audio.capturing
 
 
-class ApiTests(unittest.IsolatedAsyncioTestCase):
+class ApiBase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         import orcachi.state as state_mod
 
@@ -167,6 +171,9 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def post(self, path: str, **kw):
         return await self.client.post(path, headers=self.auth, **kw)
 
+
+
+class ApiTests(ApiBase):
     async def test_auth_required(self) -> None:
         self.assertEqual((await self.client.get("/status")).status, 401)
         bad = await self.client.get("/status", headers={"Authorization": "Bearer nope"})
@@ -215,6 +222,29 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.audio.running)
         body = await (await self.client.get("/status", headers=self.auth)).json()
         self.assertTrue(body["screen_locked"])
+
+    async def test_cancel_discards_an_active_dictation(self) -> None:
+        await self.post("/start")
+        resp = await self.post("/cancel")
+        self.assertEqual((await resp.json())["dictation"], "idle")
+        self.assertEqual(self.orca.sent[-1], self.cfg.shortcuts["cancel"])
+        self.assertEqual(len(self.orca.sent), 2)
+        self.assertFalse(self.audio.capturing)
+        self.assertFalse(self.audio.running)
+
+    async def test_cancel_without_capture_never_sends_escape(self) -> None:
+        """Sin dictado, un Escape llega a la terminal e interrumpe al agente: no se debe mandar."""
+        resp = await self.post("/cancel")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(self.orca.sent, [])
+
+    async def test_cancel_is_not_a_navigation_action(self) -> None:
+        self.assertNotIn("cancel", self.cfg.action_names)
+        self.assertNotIn("dictation", self.cfg.action_names)
+        for name in ("cancel", "dictation"):
+            resp = await self.post("/action", json={"action": name})
+            self.assertEqual((await resp.json())["error"], "unknown_action", name)
+        self.assertEqual(self.orca.sent, [])
 
     async def test_audio_unavailable_leaves_idle(self) -> None:
         self.audio.fail = "sin reloj"
@@ -299,7 +329,9 @@ class FakeStream(WatchStream):
 class WsOrca(FakeOrca):
     async def focus_and_send(self, shortcut: Shortcut) -> None:
         self.sent.append(shortcut)
-        if shortcut == self.cfg.shortcuts["dictation"]:
+        if shortcut == self.cfg.shortcuts["cancel"]:
+            self.audio.capturing = False
+        elif shortcut == self.cfg.shortcuts["dictation"]:
             self.audio.capturing = not self.audio.capturing
 
 
@@ -394,6 +426,27 @@ class WsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((first["type"], first["code"]), ("error", "screen_locked"))
         self.assertEqual(self.orca.sent, [])
 
+    async def test_cancel_over_the_socket_discards_without_flushing(self) -> None:
+        ws = await self.connect()
+        await ws.send_json(HELLO)
+        await ws.send_bytes(FRAME)
+        self.assertEqual((await ws.receive_json())["state"], "recording")
+        await ws.send_json({"type": "cancel"})
+        self.assertEqual((await ws.receive_json())["state"], "idle")
+        self.assertEqual(self.orca.sent[-1], self.cfg.shortcuts["cancel"])
+        self.assertFalse(self.stream.flushed)
+        self.assertFalse(self.stream.capturing)
+        self.assertEqual((await ws.receive()).type, WSMsgType.CLOSE)
+        self.assertEqual(self.dictation.state, "idle")
+
+    async def test_cancel_before_orca_captures_sends_no_escape(self) -> None:
+        self.orca.dictation_works = False
+        ws = await self.connect()
+        await ws.send_json(HELLO)
+        await ws.send_json({"type": "cancel"})
+        await ws.receive_json()
+        self.assertEqual(self.orca.sent, [])
+
     async def test_second_session_is_busy(self) -> None:
         first = await self.connect()
         await first.send_json(HELLO)
@@ -442,6 +495,164 @@ class PlaybackBacklogTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(stream._play_end - t0, 1.0, delta=0.05)
         await stream.flush()
         self.assertGreaterEqual(loop.time() - t0, 1.0)
+
+
+def row(sid: str, state: str, repo: str = "orcachi", title: str | None = "chat", updated: int = 1_000_000, **extra) -> dict:
+    return {
+        "orcaSessionId": sid, "kind": "terminal", "agent": "claude", "state": state, "repo": repo,
+        "workspace": "main", "title": title, "lastAssistantMessage": "secreto", "updatedAt": updated, **extra,
+    }
+
+
+def listing(*rows: dict) -> dict:
+    return {"id": "x", "ok": True, "result": {"agents": list(rows), "truncated": False}}
+
+
+class AgentLogicTests(unittest.TestCase):
+    def test_parse_real_shape_and_skip_malformed(self) -> None:
+        payload = listing(row("a", "working"), {"state": "done"}, "basura", row("b", "done", title=None))
+        agents = parse_agents(payload, "local")
+        self.assertEqual([a.session_id for a in agents], ["a", "b"])
+        self.assertIsNone(agents[1].title)
+        self.assertEqual(parse_agents({"ok": False, "error": {"code": "x"}}, "local"), [])
+        self.assertEqual(parse_agents(None, "local"), [])
+
+    def test_public_view_hides_the_last_message(self) -> None:
+        agent = parse_agents(listing(row("a", "working")), "local")[0]
+        self.assertNotIn("lastAssistantMessage", agent.public())
+        self.assertNotIn("secreto", json.dumps(agent.public()))
+
+    def test_focus_priority(self) -> None:
+        now = 10_000_000
+        agents = parse_agents(
+            listing(
+                row("done-new", "done", updated=now - 1_000),
+                row("work", "working", updated=now - 5_000),
+                row("wait-old", "waiting", updated=now - 9_000),
+                row("block", "blocked", updated=now - 2_000),
+            ),
+            "local",
+        )
+        self.assertEqual(pick_focus(agents, now, 30).session_id, "block")
+        self.assertEqual(pick_focus([a for a in agents if a.state != "blocked"], now, 30).session_id, "wait-old")
+        self.assertEqual(pick_focus([a for a in agents if a.state in ("working", "done")], now, 30).session_id, "work")
+        done_only = [a for a in agents if a.state == "done"]
+        self.assertEqual(pick_focus(done_only, now, 30).session_id, "done-new")
+        self.assertIsNone(pick_focus(done_only, now + 31 * 60_000, 30), "un chat viejo no se muestra")
+
+    def test_mood_priority(self) -> None:
+        w = parse_agents(listing(row("a", "working")), "l")
+        wait = parse_agents(listing(row("a", "working"), row("b", "waiting")), "l")
+        self.assertEqual(agent_mood(w, False), "working")
+        self.assertEqual(agent_mood(w, True), "celebrating")
+        self.assertEqual(agent_mood(wait, True), "waiting")
+        self.assertIsNone(agent_mood([], False))
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class AgentWatcherTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.clock = FakeClock()
+        self.calls: list[tuple] = []
+        self.answers: dict[str, tuple[int, str, str]] = {}
+
+    async def runner(self, *argv: str, timeout: float = 5.0):
+        self.calls.append(argv)
+        key = argv[argv.index("--environment") + 1] if "--environment" in argv else "local"
+        return self.answers.get(key, (1, "", "sin respuesta"))
+
+    def watcher(self, **env: str) -> AgentWatcher:
+        return AgentWatcher(load(**env), runner=self.runner, clock=self.clock, wall=lambda: 1_000.0)
+
+    def answer(self, key: str, *rows: dict) -> None:
+        self.answers[key] = (0, json.dumps(listing(*rows)), "")
+
+    async def test_cache_avoids_extra_queries(self) -> None:
+        self.answer("local", row("a", "working", updated=999_000))
+        w = self.watcher(ORCACHI_AGENTS_POLL_SECONDS="8")
+        first = await w.snapshot()
+        await w.snapshot()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(first.mood, "working")
+        self.clock.now += 9
+        await w.snapshot()
+        self.assertEqual(len(self.calls), 2)
+
+    async def test_inactive_and_disabled_do_not_query(self) -> None:
+        self.answer("local", row("a", "working"))
+        self.assertEqual(await self.watcher().snapshot(active=False), Snapshot())
+        self.assertEqual(await self.watcher(ORCACHI_AGENTS_POLL_SECONDS="0").snapshot(), Snapshot())
+        self.assertEqual(self.calls, [])
+
+    async def test_celebrates_when_working_turns_done(self) -> None:
+        w = self.watcher()
+        self.answer("local", row("a", "working"))
+        self.assertEqual((await w.snapshot()).mood, "working")
+        self.clock.now += 9
+        self.answer("local", row("a", "done"))
+        self.assertEqual((await w.snapshot()).mood, "celebrating")
+        self.clock.now += 3
+        self.assertEqual((await w.snapshot()).mood, "celebrating")
+        self.clock.now += 3
+        self.assertIsNone((await w.snapshot()).mood, "la celebración dura unos segundos")
+
+    async def test_no_celebration_after_a_long_gap(self) -> None:
+        w = self.watcher()
+        self.answer("local", row("a", "working"))
+        await w.snapshot()
+        self.clock.now += 3600
+        self.answer("local", row("a", "done"))
+        self.assertIsNone((await w.snapshot()).mood)
+
+    async def test_unreachable_environment_does_not_hide_local_agents(self) -> None:
+        self.answer("local", row("a", "waiting"))
+        self.answers["vm"] = (1, "", "Could not connect to the remote Orca runtime.")
+        w = self.watcher(ORCACHI_ORCA_ENVIRONMENTS="vm")
+        snap = await w.snapshot()
+        self.assertEqual(snap.mood, "waiting")
+        self.assertEqual([a.host for a in snap.agents], ["local"])
+        self.assertTrue(any("--environment" in c and "vm" in c for c in self.calls))
+
+    async def test_environment_agents_are_tagged_with_their_host(self) -> None:
+        self.answer("local")
+        self.answer("vm", row("r", "working"))
+        snap = await self.watcher(ORCACHI_ORCA_ENVIRONMENTS="vm").snapshot()
+        self.assertEqual(snap.focus.host, "vm")
+
+
+class StatusAgentsTests(ApiBase):
+    async def test_status_reports_focus_and_mood(self) -> None:
+        w = AgentWatcher(self.cfg, runner=_static_runner(listing(row("a", "waiting", repo="proj", title="refactor"))))
+        app = build_app(self.cfg, self.orca, self.audio, self.dictation, w)  # type: ignore[arg-type]
+        async with TestClient(TestServer(app)) as client:
+            body = await (await client.get("/status", headers=self.auth)).json()
+        self.assertEqual(body["mood"], "waiting")
+        self.assertEqual(body["focus"]["repo"], "proj")
+        self.assertEqual(body["focus"]["title"], "refactor")
+        self.assertEqual(body["agents"]["attention"], 1)
+        self.assertNotIn("secreto", json.dumps(body))
+
+    async def test_listening_wins_over_agents(self) -> None:
+        w = AgentWatcher(self.cfg, runner=_static_runner(listing(row("a", "waiting"))))
+        app = build_app(self.cfg, self.orca, self.audio, self.dictation, w)  # type: ignore[arg-type]
+        self.audio.capturing = True
+        async with TestClient(TestServer(app)) as client:
+            body = await (await client.get("/status", headers=self.auth)).json()
+        self.assertEqual(body["mood"], "listening")
+
+
+def _static_runner(payload: dict):
+    async def runner(*argv: str, timeout: float = 5.0):
+        return 0, json.dumps(payload), ""
+
+    return runner
 
 
 if __name__ == "__main__":

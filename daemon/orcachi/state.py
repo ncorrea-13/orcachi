@@ -14,6 +14,7 @@ log = logging.getLogger("orcachi.state")
 
 START_CONFIRM_S = 2.0
 STOP_RELEASE_S = 10.0
+CANCEL_RELEASE_S = 3.0
 POLL_S = 0.2
 
 
@@ -57,6 +58,10 @@ class Dictation:
     async def stop(self) -> None:
         with self._exclusive():
             await self._stop()
+
+    async def cancel(self) -> None:
+        with self._exclusive():
+            await self._cancel()
 
     async def toggle(self) -> None:
         with self._exclusive():
@@ -109,6 +114,25 @@ class Dictation:
                 log.warning("Orca no soltó la captura en %ss", STOP_RELEASE_S)
         except OrcachiError:
             self.state = "recording" if capturing else "idle"
+            raise
+        self.state = "idle"
+        if not self.cfg.keep_stream_open:
+            await self.audio.stop()
+
+    async def _cancel(self) -> None:
+        """Descarta el dictado. Escape solo se manda si Orca está capturando: sin dictado interrumpiría al agente."""
+        if not await self._capturing():
+            self.state = "idle"
+            if not self.cfg.keep_stream_open:
+                await self.audio.stop()
+            return
+        self.state = "stopping"
+        try:
+            await self.orca.focus_and_send(self.cfg.shortcuts["cancel"])
+            if not await self._wait_capture(False, CANCEL_RELEASE_S):
+                log.warning("Orca no soltó la captura tras cancelar en %ss", CANCEL_RELEASE_S)
+        except OrcachiError:
+            self.state = "recording"
             raise
         self.state = "idle"
         if not self.cfg.keep_stream_open:

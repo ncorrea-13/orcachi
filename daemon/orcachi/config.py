@@ -21,10 +21,15 @@ KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,15}$")
 SERIAL_RE = re.compile(r"^[A-Za-z0-9_.:\-]*$")
+PATH_RE = re.compile(r"^[A-Za-z0-9_./\-]+$")
+SELECTOR_RE = re.compile(r"^[A-Za-z0-9_.:@/\-]+$")
 
 # Defaults de Orca en Linux (PLAN §2). Se cambian con ORCACHI_SHORTCUT_<ACCION>.
 DEFAULT_SHORTCUTS = {
     "dictation": "ctrl+e",
+    # Escape suelto cancela el dictado en curso y descarta la grabación (Orca: use-dictation-controls.ts).
+    # Fuera de un dictado interrumpe al agente de la terminal, por eso no es una acción de navegación.
+    "cancel": "Escape",
     "tab.next": "ctrl+shift+bracketright",
     "tab.prev": "ctrl+shift+bracketleft",
     "tab.recent": "ctrl+Tab",
@@ -38,6 +43,9 @@ DEFAULT_SCRCPY_ARGS = (
     "--no-video --no-window --no-control --audio-source=mic "
     "--audio-codec=raw --audio-buffer=50"
 )
+
+
+NOT_NAVIGATION = frozenset({"dictation", "cancel"})
 
 
 class ConfigError(Exception):
@@ -76,6 +84,10 @@ class Config:
     orca_app_id: str
     orca_process: str
     lock_processes: tuple[str, ...]
+    orca_cli: str
+    orca_environments: tuple[str, ...]
+    agents_poll_seconds: int
+    agents_recent_minutes: int
     audio_backend: str
     sink: str
     source: str
@@ -90,7 +102,7 @@ class Config:
 
     @property
     def action_names(self) -> tuple[str, ...]:
-        return tuple(name for name in self.shortcuts if name != "dictation")
+        return tuple(name for name in self.shortcuts if name not in NOT_NAVIGATION)
 
     @classmethod
     def load(cls, env: Mapping[str, str] | None = None) -> "Config":
@@ -168,6 +180,11 @@ class Config:
         if backend not in AUDIO_BACKENDS:
             problems.append(f"{PREFIX}AUDIO_BACKEND debe ser uno de {AUDIO_BACKENDS}, no {backend!r}")
 
+        environments = tuple(s.strip() for s in get("ORCA_ENVIRONMENTS").split(",") if s.strip())
+        for selector in environments:
+            if not SELECTOR_RE.match(selector):
+                problems.append(f"{PREFIX}ORCA_ENVIRONMENTS: selector con caracteres no permitidos: {selector!r}")
+
         level = get("LOG_LEVEL", "INFO").upper()
         if level not in logging.getLevelNamesMapping():
             problems.append(f"{PREFIX}LOG_LEVEL inválido: {level!r}")
@@ -183,6 +200,10 @@ class Config:
             allow_from=tuple(networks),
             orca_app_id=name_of("ORCA_APP_ID", "orca", NAME_RE),
             orca_process=name_of("ORCA_PROCESS", "orca-ide", NAME_RE),
+            orca_cli=name_of("ORCA_CLI", "orca-ide", PATH_RE),
+            orca_environments=environments,
+            agents_poll_seconds=integer("AGENTS_POLL_SECONDS", 8, 0, 600),
+            agents_recent_minutes=integer("AGENTS_RECENT_MINUTES", 30, 1, 1440),
             lock_processes=tuple(
                 p.strip() for p in get("LOCK_PROCESSES", DEFAULT_LOCK_PROCESSES).split(",") if p.strip()
             ),

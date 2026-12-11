@@ -10,6 +10,7 @@ from typing import Awaitable, Callable
 
 from aiohttp import WSMsgType, web
 
+from .agents import AgentWatcher
 from .audio import STREAM_RATE, Audio, WatchStream
 from .config import Config
 from .errors import OrcachiError
@@ -29,19 +30,20 @@ ORCA = web.AppKey("orca", Orca)
 AUDIO = web.AppKey("audio", Audio)
 DICTATION = web.AppKey("dictation", Dictation)
 THROTTLE = web.AppKey("throttle", "Throttle")
+AGENTS = web.AppKey("agents", AgentWatcher)
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 
-def compute_mood(orca_running: bool, locked: bool, dictation: str) -> str:
-    """PLAN §8.1 sin la parte de agentes (working / waiting / celebrating llegan con agents.py)."""
+def compute_mood(orca_running: bool, locked: bool, dictation: str, agents: str | None = None) -> str:
+    """PLAN §8.1: sleeping, listening y thinking mandan sobre lo que hacen los agentes."""
     if not orca_running or locked:
         return "sleeping"
     if dictation == "recording":
         return "listening"
     if dictation == "stopping":
         return "thinking"
-    return "idle"
+    return agents or "idle"
 
 
 class Throttle:
@@ -117,6 +119,11 @@ async def start(request: web.Request) -> web.Response:
 
 async def stop(request: web.Request) -> web.Response:
     await request.app[DICTATION].stop()
+    return ok(request)
+
+
+async def cancel(request: web.Request) -> web.Response:
+    await request.app[DICTATION].cancel()
     return ok(request)
 
 
@@ -218,6 +225,13 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
                     await dictation.stop()
                     await _send(ws, type="state", state="idle")
                     break
+                if kind == "cancel":
+                    # Se descarta: no hay que esperar el audio pendiente, y Orca no escribe nada.
+                    if starter is not None:
+                        await starter
+                    await dictation.cancel()
+                    await _send(ws, type="state", state="idle")
+                    break
     except OrcachiError as exc:
         log.warning("sesión de audio terminada: %s", exc)
         # Si el arranque ya falló, el motivo real ya se le informó al reloj y esto es solo una consecuencia.
@@ -241,17 +255,30 @@ async def status(request: web.Request) -> web.Response:
     orca_running = await request.app[ORCA].is_running()
     capturing = await request.app[DICTATION].reconcile()
     locked = await request.app[ORCA].is_locked()
-    mood = compute_mood(orca_running, locked, request.app[DICTATION].state)
-    return ok(request, orca_running=orca_running, orca_capturing=capturing, screen_locked=locked, mood=mood)
+    snap = await request.app[AGENTS].snapshot(active=orca_running and not locked)
+    mood = compute_mood(orca_running, locked, request.app[DICTATION].state, snap.mood)
+    return ok(
+        request,
+        orca_running=orca_running,
+        orca_capturing=capturing,
+        screen_locked=locked,
+        mood=mood,
+        focus=snap.focus.public() if snap.focus else None,
+        agents=snap.counts,
+    )
 
 
-def build_app(cfg: Config, orca: Orca, audio: Audio, dictation: Dictation) -> web.Application:
+def build_app(
+    cfg: Config, orca: Orca, audio: Audio, dictation: Dictation, agents: AgentWatcher | None = None
+) -> web.Application:
     app = web.Application(middlewares=[errors_mw, access_mw])
     app[CFG], app[ORCA], app[AUDIO], app[DICTATION] = cfg, orca, audio, dictation
+    app[AGENTS] = agents or AgentWatcher(cfg)
     app[THROTTLE] = Throttle(ACTION_MIN_INTERVAL_S)
     app.router.add_post("/toggle", toggle)
     app.router.add_post("/start", start)
     app.router.add_post("/stop", stop)
+    app.router.add_post("/cancel", cancel)
     app.router.add_post("/action", action)
     app.router.add_get("/status", status)
     app.router.add_get("/audio", audio_ws)
