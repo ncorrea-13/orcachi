@@ -208,11 +208,16 @@ def _valid_hello(raw: str) -> bool:
         and hello.get("format") == "s16le"
         and hello.get("rate") == STREAM_RATE
         and hello.get("channels") == 1
+        and hello.get("mode", "dictation") in ("dictation", "mic")
     )
 
 
 async def audio_ws(request: web.Request) -> web.StreamResponse:
-    """Una sesión = un dictado: hello, frames PCM, `stop`, `state idle` y cierre (PLAN §7.2)."""
+    """Una sesión = un dictado: hello, frames PCM, `stop`, `state idle` y cierre (PLAN §7.2).
+
+    Con `"mode": "mic"` el reloj es solo un micrófono: el audio va a `watch_mic` mientras el dedo sigue apoyado
+    y no se toca el atajo de dictado de Orca.
+    """
     stream = request.app[AUDIO]
     dictation = request.app[DICTATION]
     if not isinstance(stream, WatchStream):
@@ -232,16 +237,19 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
         await ws.close()
         return ws
 
+    mic = json.loads(first.data).get("mode") == "mic"
     starter: asyncio.Task[bool] | None = None
     try:
         await stream.open()
+        if mic:
+            await _send(ws, type="state", state="recording")
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
                 if len(msg.data) % 2:
                     await _send(ws, type="error", code="bad_frame", detail="PCM s16le: largo impar")
                     break
                 await stream.feed(msg.data)
-                if starter is None:
+                if starter is None and not mic:
                     starter = asyncio.create_task(_start_dictation(ws, dictation))
             elif msg.type == WSMsgType.TEXT:
                 kind = None
@@ -253,14 +261,16 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
                     if starter is not None:
                         await starter
                     await stream.flush()
-                    await dictation.stop()
+                    if not mic:
+                        await dictation.stop()
                     await _send(ws, type="state", state="idle")
                     break
                 if kind == "cancel":
                     # Se descarta: no hay que esperar el audio pendiente, y Orca no escribe nada.
                     if starter is not None:
                         await starter
-                    await dictation.cancel()
+                    if not mic:
+                        await dictation.cancel()
                     await _send(ws, type="state", state="idle")
                     break
     except OrcachiError as exc:
@@ -273,10 +283,11 @@ async def audio_ws(request: web.Request) -> web.StreamResponse:
             starter.cancel()
         if starter is not None:
             await asyncio.gather(starter, return_exceptions=True)
-        try:
-            await dictation.stop()
-        except OrcachiError as exc:
-            log.warning("no pude cortar el dictado al cerrar la sesión: %s", exc)
+        if not mic:
+            try:
+                await dictation.stop()
+            except OrcachiError as exc:
+                log.warning("no pude cortar el dictado al cerrar la sesión: %s", exc)
         await stream.stop()
         await ws.close()
     return ws

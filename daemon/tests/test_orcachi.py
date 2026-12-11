@@ -381,6 +381,25 @@ class WsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.dictation.state, "idle")
         self.assertFalse(self.stream.is_open)
 
+    async def test_mic_mode_streams_without_touching_orca(self) -> None:
+        ws = await self.connect()
+        await ws.send_json({**HELLO, "mode": "mic"})
+        self.assertEqual((await ws.receive_json())["state"], "recording")
+        await ws.send_bytes(FRAME)
+        await ws.send_json({"type": "stop"})
+        self.assertEqual((await ws.receive_json())["state"], "idle")
+        self.assertEqual(len(self.stream.fed), 1)
+        self.assertEqual(self.orca.sent, [], "ningún atajo hacia Orca")
+        self.assertEqual(self.dictation.state, "idle")
+        await self.settle()
+        self.assertFalse(self.stream.is_open)
+
+    async def test_unknown_mode_is_rejected(self) -> None:
+        ws = await self.connect()
+        await ws.send_json({**HELLO, "mode": "radio"})
+        msg = await ws.receive_json()
+        self.assertEqual((msg["type"], msg["code"]), ("error", "bad_hello"))
+
     async def test_bad_hello_is_rejected(self) -> None:
         ws = await self.connect()
         await ws.send_json({"type": "hello", "format": "f32", "rate": 48000, "channels": 2})
