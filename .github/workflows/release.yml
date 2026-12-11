@@ -1,0 +1,63 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 tests the daemon, builds the watch APK and publishes a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Daemon tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install ./daemon
+      - run: python -m unittest discover -s tests -t . -v
+        working-directory: daemon
+
+  apk:
+    name: Build the watch APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Version from the tag
+        id: version
+        run: echo "name=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: ./gradlew assembleDebug --console=plain -PversionName="${{ steps.version.outputs.name }}" -PversionCode="${{ github.run_number }}"
+        working-directory: wear-app
+      - name: Name the APK after the version
+        run: cp wear-app/app/build/outputs/apk/debug/app-debug.apk "orquita-${{ steps.version.outputs.name }}.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: orquita-apk
+          path: orquita-*.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: orquita-apk
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: orquita-*.apk
+          generate_release_notes: true
+          fail_on_unmatched_files: true

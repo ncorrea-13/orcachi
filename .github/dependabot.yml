@@ -1,0 +1,46 @@
+version: 2
+
+# One pull request per block of related dependencies and per week, instead of one per package.
+updates:
+  - package-ecosystem: gradle
+    directory: /wear-app
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      androidx:
+        patterns:
+          - "androidx.*"
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+          - "org.jetbrains.kotlinx*"
+      android-build:
+        patterns:
+          - "com.android*"
+      networking:
+        patterns:
+          - "com.squareup*"
+
+  - package-ecosystem: pip
+    directory: /daemon
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      python:
+        patterns:
+          - "*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      actions:
+        patterns:
+          - "*"
