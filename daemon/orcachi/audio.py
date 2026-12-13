@@ -193,6 +193,7 @@ class WatchStream(Audio):
         super().__init__(cfg)
         self._pw: asyncio.subprocess.Process | None = None
         self._play_end = 0.0
+        self._source_unmuted = False
 
     @property
     def running(self) -> bool:
@@ -204,6 +205,12 @@ class WatchStream(Audio):
                 raise OrcachiError("busy", 409, "ya hay un reloj transmitiendo")
             if await self._index_of("sinks", self.cfg.sink) is None:
                 raise audio_unavailable(f"no existe el sink {self.cfg.sink} (¿falta 50-watchmic.conf?)")
+            if await self._index_of("sources", self.cfg.source) is None:
+                raise audio_unavailable(f"no existe la fuente {self.cfg.source}")
+            rc, _, err = await run("pactl", "set-source-mute", self.cfg.source, "0")
+            if rc != 0:
+                raise audio_unavailable(f"pactl no pudo habilitar {self.cfg.source}: {err.strip()}")
+            self._source_unmuted = True
             argv = [
                 "pw-cat", "--playback", "--raw", "--target", self.cfg.sink,
                 "--rate", str(STREAM_RATE), "--channels", "1", "--format", "s16",
@@ -220,6 +227,7 @@ class WatchStream(Audio):
                     env=session_env(),
                 )
             except FileNotFoundError as exc:
+                await self._set_source_muted()
                 raise audio_unavailable("pw-cat no está instalado") from exc
             self._drain = asyncio.create_task(self._drain_stderr(self._pw))
             log.info("reproduciendo el audio del reloj en %s", self.cfg.sink)
@@ -250,15 +258,26 @@ class WatchStream(Audio):
     async def stop(self) -> None:
         async with self._lock:
             pw, self._pw = self._pw, None
-            if pw is None or pw.returncode is not None:
-                return
-            if pw.stdin is not None:
-                pw.stdin.close()
             try:
-                await asyncio.wait_for(pw.wait(), STOP_GRACE_S)
-            except asyncio.TimeoutError:
-                pw.kill()
-                await pw.wait()
-            if self._drain:
-                await asyncio.gather(self._drain, return_exceptions=True)
-            log.info("audio del reloj cerrado")
+                if pw is not None and pw.returncode is None:
+                    if pw.stdin is not None:
+                        pw.stdin.close()
+                    try:
+                        await asyncio.wait_for(pw.wait(), STOP_GRACE_S)
+                    except asyncio.TimeoutError:
+                        pw.kill()
+                        await pw.wait()
+                    if self._drain:
+                        await asyncio.gather(self._drain, return_exceptions=True)
+                    log.info("audio del reloj cerrado")
+            finally:
+                await self._set_source_muted()
+
+    async def _set_source_muted(self) -> None:
+        if not self._source_unmuted:
+            return
+        rc, _, err = await run("pactl", "set-source-mute", self.cfg.source, "1")
+        if rc != 0:
+            log.error("pactl no pudo mutear %s: %s", self.cfg.source, err.strip())
+        else:
+            self._source_unmuted = False
